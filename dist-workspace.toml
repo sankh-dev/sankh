@@ -22,5 +22,9 @@ checksum = "sha256"
 # sankh-desktop, which needs webkit2gtk on Linux.
 precise-builds = true
 install-path = ["$SANKH_INSTALL_DIR/", "~/.local/bin"]
+# GitHub no longer provides the macos-14 image. dist 0.33 still requests it
+# for Apple Silicon, which cancels that job before a runner starts.
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"
 # Build the web UI before compiling so it is embedded in every binary.
 github-build-setup = "../build-setup.yml"

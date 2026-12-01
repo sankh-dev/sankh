@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.13.1] - 2026-12-01
+
+### Fixed
+
+- **Apple Silicon builds use the `macos-15` runner.** GitHub no longer provides `macos-14`, so the 0.13.0 release job was cancelled before a runner started and nothing was published.
+- **Files under a symlinked collection path are accepted.** On macOS a temp directory is `/var/...` while the file canonicalizes to `/private/var/...`, so `--cacert` and other `@file` paths were reported as outside the collection.
+- **Dependency advisories.** `tokio`, `url`, `rmcp`, `cookie`, and `async-executor` are updated. The CA certificate bundle's CDLA-Permissive-2.0 license is allowed.
+
 ## [0.13.0] - 2026-12-01
 
 ### Added

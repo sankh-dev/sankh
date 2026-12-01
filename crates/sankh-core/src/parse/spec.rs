@@ -190,6 +190,19 @@ impl Builder<'_> {
             );
             return None;
         }
+        // The file's canonical path is compared with the root. On macOS the
+        // root is often `/var/...` while the file canonicalizes to `/private/var/...`.
+        let root = match root.canonicalize() {
+            Ok(c) => c,
+            Err(e) => {
+                self.err(
+                    Diag::error(format!("cannot read the collection: {e}"))
+                        .config()
+                        .at(span),
+                );
+                return None;
+            }
+        };
         let joined = root.join(rel);
         let canon = match joined.canonicalize() {
             Ok(c) => c,
@@ -1230,9 +1243,16 @@ mod tests {
                 .map(|d| d.message)
                 .collect()
         };
+        // An absolute path is rejected before the file is opened. `/etc/passwd`
+        // is not absolute on Windows.
+        let outside = if cfg!(windows) {
+            r"C:\Windows\System32\drivers\etc\hosts"
+        } else {
+            "/etc/passwd"
+        };
         assert_eq!(
-            errs("$BASE -d @/etc/passwd"),
-            vec!["`/etc/passwd` is outside the collection"]
+            errs(&format!("$BASE -d @{outside}")),
+            vec![format!("`{outside}` is outside the collection")]
         );
         assert_eq!(errs("$BASE -d @../x"), vec!["file `../x` not found"]);
         assert_eq!(

@@ -1,6 +1,6 @@
 # Sankh
 
-> Version: 0.13.0. Run `sankh --version` before following this file. A binary
+> Version: 0.13.1. Run `sankh --version` before following this file. A binary
 > older than 0.13.0 does not have `${NAME:-$OTHER}`, `@capture NAME?=`,
 > `@skip-if-set`, `@always`, `@retry`, `read_only`, or `unmask`. 0.9.1 also
 > lacks `sankh run --check`, `max_body`, and the rule that an undefined
