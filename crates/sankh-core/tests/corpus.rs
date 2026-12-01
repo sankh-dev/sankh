@@ -61,7 +61,7 @@ fn describe(content: &str) -> String {
 
 #[test]
 fn corpus() {
-    let text = include_str!("corpus/commands.txt");
+    let text = include_str!("corpus/commands.txt").replace("\r\n", "\n");
     let mut out = String::new();
     for block in text.split("\n\n") {
         let cmd: String = block
