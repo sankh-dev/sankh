@@ -972,6 +972,7 @@ pub async fn start_run(
         options.reveal_secrets = true;
         options.policy = state2.target_policy.clone();
         options.read_only = collection.config.is_read_only(env_name.as_deref());
+        options.safe_tags = collection.config.safe_tags(env_name.as_deref());
         options.env_name = env_name.clone();
         let mut ctx = RunContext::new(env, options);
         let mut results = Vec::new();

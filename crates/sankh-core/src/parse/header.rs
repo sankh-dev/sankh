@@ -121,6 +121,14 @@ pub(crate) fn parse_header_line(req: &mut Request, line: &str, line_no: usize) {
                 err("`@always` takes no arguments".into());
             }
         }
+        "safe" => {
+            req.extra_header_lines.push(line.to_string());
+            if args.is_empty() {
+                req.safe = true;
+            } else {
+                err("`@safe` takes no arguments".into());
+            }
+        }
         "skip-if-set" => {
             req.extra_header_lines.push(line.to_string());
             if args.is_empty() {

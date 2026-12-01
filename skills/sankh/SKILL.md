@@ -67,6 +67,8 @@ curl -sS -X POST "$BASE_URL/users" \
   variable it needs was never captured.
 - `@retry N every <duration>` repeats until the assertions pass (at most 20
   attempts, including the first). Prefer it on GET.
+- `@safe` marks a request that does not change data. A read-only environment
+  sends it. So does a request whose tag is listed in `safe_tags`.
 
 Full reference: `docs/format.md` in the Sankh repo or https://sankh.dev/docs/format.
 
@@ -79,8 +81,10 @@ Full reference: `docs/format.md` in the Sankh repo or https://sankh.dev/docs/for
 - Names containing TOKEN, SECRET, KEY, PASSWORD, PASSWD, AUTH or COOKIE are
   masked as `***` in all output. `unmask` in `sankh.toml` lists names that
   stay visible.
-- `[env.<name>] read_only = true` allows only GET and HEAD.
-  `sankh run --allow-writes` overrides it.
+- `[env.<name>] read_only = true` sends only GET and HEAD, plus requests
+  marked `@safe` and requests whose tag is listed in `safe_tags`. Anything
+  else is skipped and not sent. A skip is not a failure.
+  `sankh run --allow-writes` sends every selected request.
 
 ## Running and reading results
 

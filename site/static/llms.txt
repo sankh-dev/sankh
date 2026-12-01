@@ -1,8 +1,10 @@
 # Sankh
 
-> Version: 0.13.2. Run `sankh --version` before following this file. A binary
+> Version: 0.13.3. Run `sankh --version` before following this file. A binary
 > older than 0.13.0 does not have `${NAME:-$OTHER}`, `@capture NAME?=`,
-> `@skip-if-set`, `@always`, `@retry`, `read_only`, or `unmask`. 0.9.1 also
+> `@skip-if-set`, `@always`, `@retry`, `read_only`, or `unmask`. A binary
+> older than 0.13.3 has no `@safe` or `safe_tags`, and a read-only refusal
+> there is an error rather than a skip. 0.9.1 also
 > lacks `sankh run --check`, `max_body`, and the rule that an undefined
 > variable is an error and is not sent.
 
@@ -33,7 +35,7 @@ Full format reference: https://sankh.dev/docs/format
 
 ```
 my-api/
-  sankh.toml            # optional: name, default_env, timeout, max_body, env_proxy, unmask, [env.name] read_only, [order]
+  sankh.toml            # optional: name, default_env, timeout, max_body, env_proxy, unmask, [env.name] read_only and safe_tags, [order]
   .env.example          # documents required variables, no values
   .env.local            # gitignored local values and secrets
   environments/
@@ -109,8 +111,10 @@ curl -sS -X POST "$BASE_URL/users" \
 
 Lowest to highest priority: `environments/<name>.env`, `.env.local`, the
 process environment, then values captured earlier in the run.
-`[env.prd] read_only = true` allows only GET and HEAD unless the run passes
-`--allow-writes`.
+`[env.prd] read_only = true` sends only GET and HEAD. A request marked `@safe`,
+or carrying a tag listed in `safe_tags`, may use any method. Anything else is
+skipped and not sent; a skip is not a failure. `--allow-writes` sends every
+selected request in that run.
 
 ## Machine-readable commands
 
@@ -120,7 +124,7 @@ sankh workspace list --json                             # saved collections
 sankh run PATH --check --env dev                        # validate files, send nothing
 sankh run PATH --env dev --report json --report-file -  # JSON report on stdout, human output on stderr
 sankh run PATH --tag smoke --folder users --bail        # --tag is OR, --folder is OR, both together are AND
-sankh run PATH --env prd --allow-writes                 # prd is read_only unless this flag is set
+sankh run PATH --env prd --allow-writes                 # send every selected request, including writes
 ```
 
 Exit codes for `sankh run`: 0 all passed or skipped; 1 an `@expect` or `@capture`
@@ -162,8 +166,8 @@ Tools:
 - `list_collections`: ids, names, roots.
 - `list_requests(collection, tags?)`: request tree.
 - `show_request(collection, path)`: file text and parsed annotations.
-- `list_environments(collection)`: environment names, default, variables (secrets masked).
-- `run(collection, path?, env?, folders?, tags?, bail?, allow_writes?)`: checks the selected files, then runs them and returns the JSON report. If a file has an error, nothing is sent and the errors are returned. Repeated tags are OR; folders and tags together are AND.
+- `list_environments(collection)`: environment names, default, `read_only`, `safe_tags`, and variables (secrets masked).
+- `run(collection, path?, env?, folders?, tags?, bail?, allow_writes?)`: checks the selected files, then runs them and returns the JSON report. If a file has an error, nothing is sent and the errors are returned. Repeated tags are OR; folders and tags together are AND. In a `read_only` environment, GET, HEAD, `@safe` and `safe_tags` are sent; other methods are skipped and do not fail the run. `allow_writes` sends every selected request.
 
 ## Docs
 

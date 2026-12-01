@@ -19,6 +19,14 @@ What a request file can still do is send a request: to any host, with any
 values from your environment. Review a collection's URLs before running it
 with real secrets.
 
+## Read-only environments
+
+`[env.prd] read_only = true` sends GET and HEAD. It also sends a request
+marked `@safe`, and a request whose tag is listed in `safe_tags`, because
+those are searches and checks that do not change data. Any other method is
+skipped and not sent. A skip does not fail the run. `--allow-writes` sends
+every selected request in that run, including ones that change data.
+
 ## Secrets
 
 - Values of variables whose names contain `TOKEN`, `SECRET`, `KEY`,

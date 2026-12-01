@@ -97,7 +97,8 @@ struct RunArgs {
     /// Stop at the first failure. Requests marked `@always` still run.
     #[arg(long)]
     bail: bool,
-    /// Send writes to an environment marked `read_only` in sankh.toml
+    /// Send writes to an environment marked `read_only` in sankh.toml.
+    /// This allows every selected request, not only ones marked `@safe`.
     #[arg(long)]
     allow_writes: bool,
     /// Removed in 0.11. Request files are not executed.
@@ -254,6 +255,7 @@ fn cmd_run(args: RunArgs) -> Result<ExitCode> {
         .or(collection.config.default_env.as_deref());
     let mut options = RunOptions::for_collection(&collection);
     options.read_only = collection.config.is_read_only(env_name);
+    options.safe_tags = collection.config.safe_tags(env_name);
     options.allow_writes = args.allow_writes;
     options.env_name = env_name.map(str::to_string);
     let mut ctx = RunContext::new(env, options);

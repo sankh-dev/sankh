@@ -11,8 +11,9 @@ sankh run [PATH] [--env NAME] [--folder F]... [--tag T]... [--all]
   numeric prefix (`01-`), then name; override with `[order]` in `sankh.toml`.
 - Repeated `--tag` is OR. Repeated `--folder` is OR. Using both is AND: a
   request matches if it is in **any** listed folder and has **any** listed tag.
-- `--allow-writes` sends methods other than GET and HEAD when
-  `[env.<name>] read_only = true`.
+- `--allow-writes` sends every selected request when `[env.<name>] read_only = true`.
+  `@safe`, and tags listed in `safe_tags`, may use any method without that flag.
+  Other methods are skipped and not sent. A skip does not fail the run.
 - Before sending anything, every selected file is checked: flags, quoting,
   variables and `@file` paths. If any file has an error, all errors are
   printed with their file, line and column, and nothing is sent.

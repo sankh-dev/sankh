@@ -55,13 +55,15 @@ those folders. It talks over stdin and stdout and opens no network port.
 | `list_collections` | Collection ids, names and folders |
 | `list_requests` | The request tree of a collection, optionally filtered by tag |
 | `show_request` | A request file's text and its parsed annotations |
-| `list_environments` | Environment names, the default, and variables with secrets masked |
+| `list_environments` | Environment names, the default, variables with secrets masked, and each environment's `read_only` and `safe_tags` |
 | `run` | Runs a request, folder or whole collection and returns the JSON report |
 
 `run` takes `collection`, and optionally `path` (a file or folder inside the
 collection), `env`, `folders`, `tags`, `bail` and `allow_writes`. Repeated
-tags are OR; a folder filter and a tag filter together are AND. Each call
-starts with fresh
+tags are OR; a folder filter and a tag filter together are AND. When the
+chosen environment is `read_only`, GET, HEAD, `@safe` requests and tags listed
+in `safe_tags` are sent. Other methods are skipped and do not fail the run.
+`allow_writes` sends every selected request. Each call starts with fresh
 captures; requests in one call chain as they do in `sankh run`. Response
 bodies are truncated to keep results small.
 

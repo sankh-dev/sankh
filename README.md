@@ -37,7 +37,7 @@ sh pets/02-create.sh
 
 ```bash
 curl -fsSL https://sankh.dev/install.sh | sh                 # latest
-curl -fsSL https://sankh.dev/install.sh | SANKH_VERSION=0.13.2 sh
+curl -fsSL https://sankh.dev/install.sh | SANKH_VERSION=0.13.3 sh
 ```
 
 Or build from source (needs Rust and Node 22):
@@ -93,8 +93,10 @@ sankh run [PATH] [--env NAME] [--folder F]... [--tag T]... [--all]
 - Before sending anything, every selected file is parsed and its variables and
   `@file` paths are checked. If any file has an error, all of them are
   reported, compiler style, and nothing is sent. `--check` stops there.
-- `--allow-writes` sends POST, PUT, PATCH and DELETE in an environment marked
-  `read_only` in `sankh.toml`. Without it those methods are refused.
+- `--allow-writes` sends every selected request in an environment marked
+  `read_only`, including ones that change data. Without it, GET and HEAD run,
+  and so does a request marked `@safe` or tagged with one of that environment's
+  `safe_tags`. Any other method is skipped and not sent. A skip is not a failure.
 - `--report-file -` writes the report to stdout and human output to stderr.
 
 | Exit code | Meaning |

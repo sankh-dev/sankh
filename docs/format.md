@@ -43,7 +43,8 @@ env_proxy = true           # honor HTTP_PROXY, HTTPS_PROXY and NO_PROXY
 unmask = ["META_KEY_ID"]   # names shown in full; others matching secret markers are ***
 
 [env.prd]
-read_only = true           # this environment may only send GET and HEAD; --allow-writes overrides it
+read_only = true           # skip methods other than GET and HEAD; a skip is not a failure
+safe_tags = ["smoke", "read"]  # these tags may use any method, as may `@safe`
 
 [order]                    # explicit ordering per folder ("" is the root)
 "" = ["auth", "users"]
@@ -184,6 +185,14 @@ explicit expectation for tests that expect errors, e.g. `@expect status 404`.
 - A later request whose variable was never captured is skipped and not sent.
   That outcome is not a failure. `@skip-if-set NAME` skips the request when
   `NAME` already has a value.
+
+### `@safe`
+
+`@safe` marks a request that does not change data, such as a POST search or a
+validation. In a `read_only` environment it is sent. A request is also sent
+when one of its tags is listed in that environment's `safe_tags`. Any other
+method is skipped and not sent, and a skip is not a failure. `--allow-writes`
+sends every selected request for that run, including ones that do change data.
 
 ### `@always`
 

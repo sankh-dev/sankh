@@ -33,6 +33,7 @@ pub fn parse(content: &str, file_name: &str) -> Request {
         retry: None,
         skip_if_set: Vec::new(),
         always: false,
+        safe: false,
         expects: Vec::new(),
         captures: Vec::new(),
         mode: Mode::Form,
@@ -267,6 +268,19 @@ curl -sS -X POST "$BASE_URL/users" \
         assert!(r.diagnostics[0].message.contains("@frobnicate"));
         assert_eq!(r.retry.as_ref().map(|r| r.attempts), Some(3));
         assert_eq!(r.retry.as_ref().map(|r| r.every_ms), Some(1000));
+    }
+
+    #[test]
+    fn safe_takes_no_arguments() {
+        let ok = parse(
+            "# @safe\ncurl -sS -X POST https://example.test/search\n",
+            "x.sh",
+        );
+        assert!(ok.diagnostics.is_empty(), "{:?}", ok.diagnostics);
+        assert!(ok.safe);
+        let bad = parse("# @safe please\ncurl x\n", "x.sh");
+        assert!(bad.diagnostics.iter().any(|d| d.message.contains("@safe")));
+        assert!(!bad.safe);
     }
 
     #[test]

@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.13.3] - 2026-12-01
+
+### Added
+
+- **`@safe` and `[env.<name>] safe_tags`.** A read-only environment sends these requests even when the method is not GET or HEAD, so a POST search or validation can run without `--allow-writes`. `--allow-writes` still sends every selected request.
+
+### Changed
+
+- **A read-only environment skips a refused write.** The request is not sent and the run still passes, so a GET and HEAD run stays green when other files would write.
+
 ## [0.13.2] - 2026-12-01
 
 ### Fixed

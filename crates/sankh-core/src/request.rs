@@ -279,6 +279,9 @@ pub struct Request {
     /// Run even after `--bail`, so a cleanup step still happens (`@always`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub always: bool,
+    /// Does not change data, so a read-only environment may send it (`@safe`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub safe: bool,
     pub expects: Vec<Expect>,
     pub captures: Vec<Capture>,
     pub mode: Mode,

@@ -88,10 +88,16 @@ pub struct Config {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EnvSettings {
-    /// Refuse every method other than GET or HEAD unless the run passes
-    /// `--allow-writes`.
+    /// Refuse every method other than GET or HEAD unless the request is
+    /// `@safe`, carries a tag in `safe_tags`, or the run passes `--allow-writes`.
+    /// A refusal is skipped, not a failure.
     #[serde(default)]
     pub read_only: bool,
+    /// Tags that may use any method while `read_only` is set. A request matches
+    /// when any of its tags is listed. Tags are compared exactly, as written
+    /// in `@tags` (lowercase).
+    #[serde(default)]
+    pub safe_tags: Vec<String>,
 }
 
 impl Config {
@@ -99,6 +105,13 @@ impl Config {
     pub fn is_read_only(&self, name: Option<&str>) -> bool {
         name.and_then(|n| self.env.get(n))
             .is_some_and(|e| e.read_only)
+    }
+
+    /// Tags allowed to use any method when `name` is read-only.
+    pub fn safe_tags(&self, name: Option<&str>) -> Vec<String> {
+        name.and_then(|n| self.env.get(n))
+            .map(|e| e.safe_tags.clone())
+            .unwrap_or_default()
     }
 }
 

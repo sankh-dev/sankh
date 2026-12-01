@@ -38,8 +38,8 @@ pub enum Outcome {
     Error,
     /// Stopped by the user before it finished.
     Cancelled,
-    /// Not sent: a required capture never happened, or `@skip-if-set` matched.
-    /// A skip is not a failure.
+    /// Not sent: a required capture never happened, `@skip-if-set` matched,
+    /// or a read-only environment refused the method. A skip is not a failure.
     Skipped,
 }
 
@@ -178,10 +178,13 @@ pub struct RunOptions {
     pub env_proxy: bool,
     /// Hosts requests may reach (`sankh serve --allow-target/--deny-target`).
     pub policy: Option<Arc<HostPolicy>>,
-    /// The selected environment refuses non-GET/HEAD requests.
+    /// The selected environment refuses methods other than GET and HEAD,
+    /// except `@safe` requests and tags listed in `safe_tags`.
     pub read_only: bool,
     /// Overrides `read_only` for this run.
     pub allow_writes: bool,
+    /// Tags that may use any method while `read_only` is set.
+    pub safe_tags: Vec<String>,
     /// Environment name, for the read-only error.
     pub env_name: Option<String>,
     /// Variable names listed in `unmask` in `sankh.toml`.
@@ -204,6 +207,7 @@ impl RunOptions {
             policy: None,
             read_only: false,
             allow_writes: false,
+            safe_tags: Vec::new(),
             env_name: None,
             unmask: c.config.unmask.clone(),
         }
@@ -459,6 +463,25 @@ fn undefined_var(diags: &[Diagnostic]) -> Option<&str> {
     })
 }
 
+/// The method, when a read-only environment will not send this request.
+fn refused_write(req: &Request, spec: &RequestSpec, ctx: &RunContext) -> Option<String> {
+    if !ctx.options.read_only || ctx.options.allow_writes {
+        return None;
+    }
+    let method = spec.method.as_str();
+    if method == "GET" || method == "HEAD" || req.safe {
+        return None;
+    }
+    if req
+        .tags
+        .iter()
+        .any(|tag| ctx.options.safe_tags.iter().any(|allowed| allowed == tag))
+    {
+        return None;
+    }
+    Some(method.to_string())
+}
+
 fn execute(
     collection: &Collection,
     req: &Request,
@@ -523,18 +546,13 @@ fn execute(
         return result;
     };
 
-    if ctx.options.read_only && !ctx.options.allow_writes {
-        let method = spec.method.as_str();
-        if method != "GET" && method != "HEAD" {
-            let env = ctx.options.env_name.as_deref().unwrap_or("this");
-            result.fail(
-                ErrorKind::Config,
-                format!(
-                    "environment {env} is read-only; {method} is refused (pass --allow-writes)"
-                ),
-            );
-            return result;
-        }
+    if let Some(method) = refused_write(req, &spec, ctx) {
+        let env = ctx.options.env_name.as_deref().unwrap_or("this");
+        result.outcome = Outcome::Skipped;
+        result.error = Some(format!(
+            "skipped: {method} is refused in read-only environment {env}"
+        ));
+        return result;
     }
 
     if spec.options.insecure {

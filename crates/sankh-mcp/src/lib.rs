@@ -88,7 +88,10 @@ pub struct RunArgs {
     /// Stop at the first failing request. Requests marked `@always` still run.
     #[serde(default)]
     pub bail: bool,
-    /// Send writes even when the environment is `read_only` in sankh.toml.
+    /// Send every selected request, including ones that change data, when the
+    /// environment is `read_only`. Without this, GET, HEAD, `@safe` requests
+    /// and tags listed in `safe_tags` are sent. Other methods are skipped and
+    /// do not fail the run.
     #[serde(default)]
     pub allow_writes: bool,
 }
@@ -231,9 +234,10 @@ impl SankhMcp {
         pretty(&json!({ "path": args.path, "content": content, "request": req }))
     }
 
-    /// Environment names, the default environment, and each environment's
-    /// variables (file values merged with `.env.local`; secrets masked).
-    /// Process environment variables also apply at run time but are not listed.
+    /// Environment names, the default environment, each environment's
+    /// `read_only` and `safe_tags` from `sankh.toml`, and its variables (file
+    /// values merged with `.env.local`; secrets masked). Process environment
+    /// variables also apply at run time but are not listed.
     #[tool(annotations(
         title = "List environments",
         read_only_hint = true,
@@ -254,9 +258,19 @@ impl SankhMcp {
                         .iter()
                         .map(|(k, v)| json!({ "name": k, "value": r.display_var(k, v) }))
                         .collect();
-                    json!({ "name": name, "vars": vars })
+                    json!({
+                        "name": name,
+                        "read_only": c.config.is_read_only(Some(&name)),
+                        "safe_tags": c.config.safe_tags(Some(&name)),
+                        "vars": vars
+                    })
                 }
-                Err(err) => json!({ "name": name, "error": err.to_string() }),
+                Err(err) => json!({
+                    "name": name,
+                    "read_only": c.config.is_read_only(Some(&name)),
+                    "safe_tags": c.config.safe_tags(Some(&name)),
+                    "error": err.to_string()
+                }),
             })
             .collect();
         pretty(&json!({
@@ -271,7 +285,9 @@ impl SankhMcp {
     /// response for each request). Requests in one call chain captured values
     /// like `sankh run`; each call starts fresh. Every selected file is
     /// checked first; if any has an error, nothing is sent and the errors
-    /// are returned.
+    /// are returned. In a `read_only` environment, GET, HEAD, `@safe` requests
+    /// and tags listed in `safe_tags` are sent. Other methods are skipped and
+    /// do not fail the run. `allow_writes` sends every selected request.
     #[tool(annotations(
         title = "Run requests",
         read_only_hint = false,
@@ -330,6 +346,7 @@ fn run_blocking(c: &Collection, args: RunArgs) -> Result<CallToolResult, String>
 
     let mut options = RunOptions::for_collection(c);
     options.read_only = c.config.is_read_only(used_env.as_deref());
+    options.safe_tags = c.config.safe_tags(used_env.as_deref());
     options.allow_writes = args.allow_writes;
     options.env_name = used_env.clone();
     let mut ctx = RunContext::new(env, options);
@@ -354,11 +371,12 @@ fn run_blocking(c: &Collection, args: RunArgs) -> Result<CallToolResult, String>
 
 fn summary_text(name: &str, env: Option<&str>, s: &Summary, results: &[RequestResult]) -> String {
     let mut out = format!(
-        "{name} (env {}): {} passed, {} failed, {} errors of {} in {:.0} ms",
+        "{name} (env {}): {} passed, {} failed, {} errors, {} skipped of {} in {:.0} ms",
         env.unwrap_or("none"),
         s.passed,
         s.failed,
         s.errors,
+        s.skipped,
         s.total,
         s.duration_ms
     );

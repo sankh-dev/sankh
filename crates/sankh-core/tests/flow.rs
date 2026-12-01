@@ -24,6 +24,7 @@ fn run(dir: &Path, bail: bool) -> Vec<sankh_core::RequestResult> {
     let files = collection.request_files(dir).unwrap();
     let mut options = RunOptions::for_collection(&collection);
     options.read_only = collection.config.is_read_only(Some("dev"));
+    options.safe_tags = collection.config.safe_tags(Some("dev"));
     options.env_name = Some("dev".into());
     let mut ctx = RunContext::new(env, options);
     runner::run_all(&collection, &files, &mut ctx, bail)
@@ -196,7 +197,7 @@ fn read_only_refuses_a_post_until_writes_are_allowed() {
     );
     let results = run(dir.path(), false);
     assert_eq!(results[0].outcome, Outcome::Passed);
-    assert_eq!(results[1].outcome, Outcome::Error);
+    assert_eq!(results[1].outcome, Outcome::Skipped);
     assert!(
         results[1].error.as_deref().unwrap().contains("read-only"),
         "{:?}",
@@ -214,6 +215,47 @@ fn read_only_refuses_a_post_until_writes_are_allowed() {
     let mut ctx = RunContext::new(env, options);
     let again = runner::run_all(&collection, &files, &mut ctx, false);
     assert_eq!(again[1].outcome, Outcome::Passed);
+}
+
+#[test]
+fn safe_posts_run_and_other_writes_are_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = common::Recorder::ok();
+    write(
+        dir.path(),
+        "sankh.toml",
+        "default_env = \"dev\"\n\n[env.dev]\nread_only = true\nsafe_tags = [\"read\"]\n",
+    );
+    write(dir.path(), "environments/dev.env", "\n");
+    write(
+        dir.path(),
+        "01-search.sh",
+        &format!(
+            "# @name Search\n# @tags read\ncurl -sS -X POST {base}/search\n",
+            base = srv.base
+        ),
+    );
+    write(
+        dir.path(),
+        "02-check.sh",
+        &format!(
+            "# @name Check\n# @safe\ncurl -sS -X POST {base}/check\n",
+            base = srv.base
+        ),
+    );
+    write(
+        dir.path(),
+        "03-create.sh",
+        &format!(
+            "# @name Create\n# @tags write\ncurl -sS -X POST {base}/create\n",
+            base = srv.base
+        ),
+    );
+    let results = run(dir.path(), false);
+    assert_eq!(results[0].outcome, Outcome::Passed);
+    assert_eq!(results[1].outcome, Outcome::Passed);
+    assert_eq!(results[2].outcome, Outcome::Skipped);
+    assert_eq!(srv.requests().len(), 2);
 }
 
 #[test]
