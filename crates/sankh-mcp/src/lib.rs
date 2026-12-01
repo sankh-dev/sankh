@@ -94,6 +94,10 @@ pub struct RunArgs {
     /// do not fail the run.
     #[serde(default)]
     pub allow_writes: bool,
+    /// Count a timeout as that request's failure. DNS, connection and TLS
+    /// errors still fail the run as transport errors.
+    #[serde(default)]
+    pub timeout_as_failure: bool,
 }
 
 impl SankhMcp {
@@ -288,6 +292,7 @@ impl SankhMcp {
     /// are returned. In a `read_only` environment, GET, HEAD, `@safe` requests
     /// and tags listed in `safe_tags` are sent. Other methods are skipped and
     /// do not fail the run. `allow_writes` sends every selected request.
+    /// `timeout_as_failure` counts a timeout as that request's failure.
     #[tool(annotations(
         title = "Run requests",
         read_only_hint = false,
@@ -348,6 +353,7 @@ fn run_blocking(c: &Collection, args: RunArgs) -> Result<CallToolResult, String>
     options.read_only = c.config.is_read_only(used_env.as_deref());
     options.safe_tags = c.config.safe_tags(used_env.as_deref());
     options.allow_writes = args.allow_writes;
+    options.timeout_as_failure = args.timeout_as_failure;
     options.env_name = used_env.clone();
     let mut ctx = RunContext::new(env, options);
     let mut results = runner::run_all(c, &files, &mut ctx, args.bail);
@@ -360,6 +366,7 @@ fn run_blocking(c: &Collection, args: RunArgs) -> Result<CallToolResult, String>
         "collection": c.name(),
         "env": used_env,
         "summary": summary,
+        "folders": report::folder_summaries(&results),
         "results": results,
     });
     let text = summary_text(&c.name(), used_env.as_deref(), &summary, &results);

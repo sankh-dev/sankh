@@ -227,37 +227,47 @@ pub fn parse_capture(args: &str) -> Result<Capture, String> {
     })
 }
 
-/// `@retry 5 every 2s`. `attempts` is the total number of tries, at most 20.
+/// `@retry 5 every 2s` (at most 20 tries) or `@retry until 5m every 2s`.
 pub fn parse_retry(args: &str) -> Result<crate::request::Retry, String> {
-    let mut parts = args.split_whitespace();
-    let Some(n) = parts.next() else {
-        return Err(
-            "`@retry` needs `<attempts> every <duration>`, e.g. `@retry 5 every 2s`".into(),
-        );
-    };
-    let Some(word) = parts.next() else {
-        return Err(
-            "`@retry` needs `<attempts> every <duration>`, e.g. `@retry 5 every 2s`".into(),
-        );
-    };
-    let Some(dur) = parts.next() else {
-        return Err(
-            "`@retry` needs `<attempts> every <duration>`, e.g. `@retry 5 every 2s`".into(),
-        );
-    };
-    if parts.next().is_some() || word != "every" {
+    let parts: Vec<&str> = args.split_whitespace().collect();
+    if parts.first() == Some(&"until") {
+        if parts.len() != 4 || parts[2] != "every" {
+            return Err(
+                "`@retry until` needs `until <duration> every <duration>`, e.g. `@retry until 5m every 2s`"
+                    .into(),
+            );
+        }
+        let until_ms = parse_duration(parts[1])?;
+        let every_ms = parse_duration(parts[3])?;
+        if until_ms == 0 {
+            return Err("`@retry until` needs a duration longer than 0".into());
+        }
+        return Ok(crate::request::Retry {
+            attempts: 0,
+            until_ms: Some(until_ms),
+            every_ms,
+        });
+    }
+    if parts.len() != 3 || parts[1] != "every" {
         return Err(
             "`@retry` needs `<attempts> every <duration>`, e.g. `@retry 5 every 2s`".into(),
         );
     }
-    let attempts: u32 = n.parse().map_err(|_| {
-        format!("`@retry` attempts `{n}` is not a number; use e.g. `@retry 5 every 2s`")
+    let attempts: u32 = parts[0].parse().map_err(|_| {
+        format!(
+            "`@retry` attempts `{}` is not a number; use e.g. `@retry 5 every 2s`",
+            parts[0]
+        )
     })?;
     if !(1..=20).contains(&attempts) {
         return Err("`@retry` allows 1 to 20 attempts".into());
     }
-    let every_ms = parse_duration(dur)?;
-    Ok(crate::request::Retry { attempts, every_ms })
+    let every_ms = parse_duration(parts[2])?;
+    Ok(crate::request::Retry {
+        attempts,
+        until_ms: None,
+        every_ms,
+    })
 }
 
 /// Parses the arguments of `@expect`. `Ok(None)` means a known-but-later kind.
@@ -362,6 +372,9 @@ fn parse_json_expect(rest: &str) -> Result<Expect, String> {
                     Regex::new(pattern).map_err(|e| format!("invalid regex: {e}"))?;
                 }
             }
+            JsonOp::In if !value.is_array() => {
+                return Err(format!("`in` needs a JSON array, got `{rhs}`"));
+            }
             _ => {}
         }
         return Ok(Expect::Json {
@@ -441,6 +454,12 @@ mod tests {
                 Some("false"),
             ),
             (
+                r#".status in ["COMPLETED","COMPLETED_WITH_ERRORS"]"#,
+                ".status",
+                JsonOp::In,
+                Some(r#"["COMPLETED","COMPLETED_WITH_ERRORS"]"#),
+            ),
+            (
                 r#".owner == "$USER_ID""#,
                 ".owner",
                 JsonOp::Eq,
@@ -469,6 +488,8 @@ mod tests {
         assert!(e.contains("did you mean \"test\""), "{e}");
         let e = parse_json_expect(".a > \"x\"").unwrap_err();
         assert!(e.contains("needs a number"), "{e}");
+        let e = parse_json_expect(".a in \"x\"").unwrap_err();
+        assert!(e.contains("`in` needs a JSON array"), "{e}");
     }
 
     #[test]

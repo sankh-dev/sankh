@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.13.4] - 2026-12-01
+
+### Added
+
+- **`@expect json EXPR in [JSON array]`.** The value passes when it equals any element. Strings in the array expand `$NAME`.
+- **`@retry until <duration> every <duration>`.** Polls until a deadline instead of a fixed count, with no 20-attempt cap.
+- **`sankh run --timeout-as-failure`.** A timeout fails that request (exit 1) and the rest of the run continues. DNS, connection and TLS errors stay exit 3. The MCP `run` tool takes the same option.
+- **`sankh run` takes several paths.** They must be in one collection. A file named twice runs once.
+- **JSON reports include `folders`.** One totals object per folder, in first-seen order. The collection root is `"path": ""`.
+
+### Changed
+
+- **An `@expect` that reads a missed capture skips the request.** `--check` errors when the name is unset and no earlier file captures it. Nothing is sent in either case.
+
 ## [0.13.3] - 2026-12-01
 
 ### Added

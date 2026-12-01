@@ -82,6 +82,7 @@ impl Printer {
         };
         let name = match (r.attempt, r.attempts) {
             (Some(n), Some(of)) if of > 1 => format!("{name} (attempt {n}/{of})"),
+            (Some(n), None) if n > 1 => format!("{name} (attempt {n})"),
             _ => name,
         };
         let mut meta = Vec::new();

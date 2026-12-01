@@ -8,10 +8,12 @@ const ANNOTATIONS: Completion[] = [
 	{ label: '@timeout', detail: '500ms | 10s | 2m', apply: '@timeout ' },
 	{ label: '@expect status', detail: '200 | 2xx | 200|201', apply: '@expect status ' },
 	{ label: '@expect json', detail: '<jq> <op> <value>', apply: '@expect json .' },
+	{ label: '@expect json in', detail: '<jq> in [<values>]', apply: '@expect json . in [' },
+	{ label: '@retry until', detail: 'until <duration> every <duration>', apply: '@retry until ' },
 	{ label: '@capture', detail: 'NAME=<jq> | header X | status', apply: '@capture ' }
 ];
 
-const OPERATORS: Completion[] = ['==', '!=', '>', '>=', '<', '<=', 'exists', 'matches', 'contains'].map(
+const OPERATORS: Completion[] = ['==', '!=', '>', '>=', '<', '<=', 'exists', 'matches', 'contains', 'in'].map(
 	(op) => ({ label: op, type: 'keyword' })
 );
 

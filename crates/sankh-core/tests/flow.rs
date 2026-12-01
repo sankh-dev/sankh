@@ -5,6 +5,8 @@ mod common;
 
 use common::respond;
 use sankh_core::collection::Collection;
+use sankh_core::diag::ErrorKind;
+use sankh_core::report;
 use sankh_core::runner::{self, Outcome};
 use sankh_core::{Env, RunContext, RunOptions};
 use std::fs;
@@ -279,4 +281,147 @@ fn check_accepts_a_fallback_variable_only_when_it_can_run() {
     let env = Env::load(&collection, Some("dev")).unwrap();
     let checks = runner::check(&collection, &files, &env);
     assert!(checks[0].has_errors(), "both names are undefined");
+}
+
+#[test]
+fn an_expect_variable_must_be_defined_and_a_missed_capture_skips() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "sankh.toml", "default_env = \"dev\"\n");
+    write(dir.path(), "environments/dev.env", "\n");
+    write(
+        dir.path(),
+        "01-check.sh",
+        "# @expect json .id == \"$COURSE_ID\"\ncurl -sS http://example.test/x\n",
+    );
+    let collection = Collection::open(dir.path()).unwrap();
+    let env = Env::load(&collection, Some("dev")).unwrap();
+    let files = collection.request_files(dir.path()).unwrap();
+    let checks = runner::check(&collection, &files, &env);
+    assert!(checks[0].has_errors(), "{:?}", checks[0].diagnostics);
+
+    let srv = common::Recorder::start(|_, _| respond(500, &[], b"nope"));
+    write(
+        dir.path(),
+        "01-make.sh",
+        &format!(
+            "# @name Make\n# @expect status 201\n# @capture COURSE_ID=.id\ncurl -sS {base}/make\n",
+            base = srv.base
+        ),
+    );
+    write(
+        dir.path(),
+        "02-use.sh",
+        &format!(
+            "# @name Use\n# @expect json .id == \"$COURSE_ID\"\ncurl -sS {base}/use\n",
+            base = srv.base
+        ),
+    );
+    let results = run(dir.path(), false);
+    assert_eq!(results[1].outcome, Outcome::Failed);
+    assert_eq!(results[2].outcome, Outcome::Skipped);
+    assert!(results[2].request.is_none());
+    assert_eq!(srv.requests().len(), 1);
+}
+
+#[test]
+fn retry_until_keeps_going_past_twenty_and_stops_at_the_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = common::Recorder::start(|_, n| {
+        if n < 21 {
+            respond(
+                200,
+                &[("Content-Type", "application/json")],
+                br#"{"status":"pending"}"#,
+            )
+        } else {
+            respond(
+                200,
+                &[("Content-Type", "application/json")],
+                br#"{"status":"completed"}"#,
+            )
+        }
+    });
+    write(dir.path(), "sankh.toml", "default_env = \"dev\"\n");
+    write(dir.path(), "environments/dev.env", "\n");
+    write(
+        dir.path(),
+        "01-poll.sh",
+        &format!(
+            "# @name Poll\n# @retry until 5s every 1ms\n# @expect json .status == \"completed\"\ncurl -sS {base}/job\n",
+            base = srv.base
+        ),
+    );
+    let results = run(dir.path(), false);
+    assert_eq!(results[0].outcome, Outcome::Passed);
+    assert!(srv.requests().len() > 20);
+
+    let srv = common::Recorder::start(|_, _| {
+        respond(
+            200,
+            &[("Content-Type", "application/json")],
+            br#"{"status":"pending"}"#,
+        )
+    });
+    write(
+        dir.path(),
+        "01-poll.sh",
+        &format!(
+            "# @name Poll\n# @retry until 1ms every 1s\n# @expect json .status == \"completed\"\ncurl -sS {base}/job\n",
+            base = srv.base
+        ),
+    );
+    let results = run(dir.path(), false);
+    assert_eq!(results[0].outcome, Outcome::Failed);
+    assert_eq!(srv.requests().len(), 1);
+}
+
+#[test]
+fn a_timeout_can_fail_one_request_and_leave_the_run_going() {
+    use std::io::Read;
+    use std::net::TcpListener;
+
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for _ in 0..2 {
+            if let Ok((mut sock, _)) = listener.accept() {
+                let mut buf = [0; 64];
+                let _ = sock.read(&mut buf);
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            }
+        }
+    });
+    let srv = common::Recorder::ok();
+    write(dir.path(), "sankh.toml", "default_env = \"dev\"\n");
+    write(dir.path(), "environments/dev.env", "\n");
+    write(
+        dir.path(),
+        "01-hang.sh",
+        &format!("# @name Hang\n# @timeout 50ms\ncurl -sS http://127.0.0.1:{port}/\n"),
+    );
+    write(
+        dir.path(),
+        "02-ok.sh",
+        &format!("# @name Ok\ncurl -sS {base}/ok\n", base = srv.base),
+    );
+
+    let collection = Collection::open(dir.path()).unwrap();
+    let env = Env::load(&collection, Some("dev")).unwrap();
+    let files = collection.request_files(dir.path()).unwrap();
+    let mut options = runner::RunOptions::for_collection(&collection);
+    options.env_name = Some("dev".into());
+    options.timeout_as_failure = true;
+    let mut ctx = RunContext::new(env, options);
+    let results = runner::run_all(&collection, &files, &mut ctx, false);
+    assert_eq!(results[0].outcome, Outcome::Failed);
+    assert_eq!(results[0].error_kind, Some(ErrorKind::Assertion));
+    assert_eq!(results[1].outcome, Outcome::Passed);
+    assert_eq!(report::exit_code(&results), 1);
+
+    ctx.options.timeout_as_failure = false;
+    let results = runner::run_all(&collection, &files, &mut ctx, false);
+    assert_eq!(results[0].outcome, Outcome::Error);
+    assert_eq!(results[0].error_kind, Some(ErrorKind::Transport));
+    assert_eq!(report::exit_code(&results), 3);
 }

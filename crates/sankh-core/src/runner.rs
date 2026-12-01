@@ -185,6 +185,8 @@ pub struct RunOptions {
     pub allow_writes: bool,
     /// Tags that may use any method while `read_only` is set.
     pub safe_tags: Vec<String>,
+    /// A timeout fails that request (exit 1) instead of the whole run (exit 3).
+    pub timeout_as_failure: bool,
     /// Environment name, for the read-only error.
     pub env_name: Option<String>,
     /// Variable names listed in `unmask` in `sankh.toml`.
@@ -208,6 +210,7 @@ impl RunOptions {
             read_only: false,
             allow_writes: false,
             safe_tags: Vec::new(),
+            timeout_as_failure: false,
             env_name: None,
             unmask: c.config.unmask.clone(),
         }
@@ -309,17 +312,31 @@ pub fn check(collection: &Collection, files: &[PathBuf], env: &Env) -> Vec<FileC
         let req = collection.parse_file(file, &content);
         let mut diagnostics = req.diagnostics.clone();
         if !req.has_errors() {
+            let vars = EnvVars {
+                env,
+                pending: &captured,
+            };
             if let Some(parsed) = &req.command {
-                let vars = EnvVars {
-                    env,
-                    pending: &captured,
-                };
                 let ctx = BuildCtx {
                     vars: &vars,
                     root: Some(&collection.root),
                 };
                 if let Err(errors) = spec::build(parsed, &ctx) {
                     add_diags(&mut diagnostics, &errors, &content);
+                }
+            }
+            for name in assert::expect_names(&req.expects) {
+                let message = format!("variable {name} is not defined");
+                if matches!(vars.lookup(&name), Lookup::Missing)
+                    && !diagnostics.iter().any(|d| d.message == message)
+                {
+                    let mut d =
+                        Diagnostic::line(line_of(&content, &name), Severity::Error, message);
+                    d.kind = Some(ErrorKind::Config);
+                    d.help = Some(
+                        "define it in the environment, or capture it in an earlier request".into(),
+                    );
+                    diagnostics.push(d);
                 }
             }
         }
@@ -463,6 +480,64 @@ fn undefined_var(diags: &[Diagnostic]) -> Option<&str> {
     })
 }
 
+/// An `@expect` name that was never captured, or is not in the environment.
+fn expect_outcome(req: &Request, ctx: &RunContext) -> Option<String> {
+    let names = assert::expect_names(&req.expects);
+    names
+        .iter()
+        .find(|name| ctx.missed.contains(name.as_str()))
+        .cloned()
+        .or_else(|| names.into_iter().find(|name| ctx.env.get(name).is_none()))
+}
+
+fn line_of(content: &str, name: &str) -> usize {
+    let bare = format!("${name}");
+    let braced = format!("${{{name}");
+    content
+        .lines()
+        .position(|line| line.contains(&bare) || line.contains(&braced))
+        .map(|i| i + 1)
+        .unwrap_or(0)
+}
+
+/// Whether a failed attempt should be tried again.
+fn retry_continues(retry: Option<crate::request::Retry>, attempt: u32, started: Instant) -> bool {
+    let Some(retry) = retry else {
+        return false;
+    };
+    if let Some(until_ms) = retry.until_ms {
+        let until = Duration::from_millis(until_ms);
+        let every = Duration::from_millis(retry.every_ms);
+        started.elapsed().saturating_add(every) <= until
+    } else {
+        attempt < retry.attempts
+    }
+}
+
+fn timeout_note(retry: Option<crate::request::Retry>, attempt: u32, waited: Duration) -> String {
+    let waited = parser::format_duration(waited.as_millis() as u64);
+    if retry.is_some_and(|r| r.until_ms.is_some()) {
+        format!("attempt {attempt} timed out after {waited}")
+    } else {
+        let of = retry.map(|r| r.attempts).unwrap_or(attempt);
+        format!("attempt {attempt}/{of} timed out after {waited}")
+    }
+}
+
+fn note_attempt(result: &mut RequestResult, retry: Option<crate::request::Retry>, attempt: u32) {
+    let Some(retry) = retry else {
+        return;
+    };
+    if retry.until_ms.is_some() {
+        if attempt > 1 {
+            result.attempt = Some(attempt);
+        }
+    } else if retry.attempts > 1 {
+        result.attempt = Some(attempt);
+        result.attempts = Some(retry.attempts);
+    }
+}
+
 /// The method, when a read-only environment will not send this request.
 fn refused_write(req: &Request, spec: &RequestSpec, ctx: &RunContext) -> Option<String> {
     if !ctx.options.read_only || ctx.options.allow_writes {
@@ -546,6 +621,17 @@ fn execute(
         return result;
     };
 
+    if let Some(name) = expect_outcome(req, ctx) {
+        if ctx.missed.contains(&name) {
+            result.outcome = Outcome::Skipped;
+            result.error_kind = None;
+            result.error = Some(format!("skipped: {name} was never captured"));
+        } else {
+            result.fail(ErrorKind::Config, format!("variable {name} is not defined"));
+        }
+        return result;
+    }
+
     if let Some(method) = refused_write(req, &spec, ctx) {
         let env = ctx.options.env_name.as_deref().unwrap_or("this");
         result.outcome = Outcome::Skipped;
@@ -571,9 +657,10 @@ fn execute(
         .or(req.timeout())
         .unwrap_or(ctx.options.timeout);
     let cancel = ctx.options.cancel.clone();
-    let max_attempts = req.retry.as_ref().map(|r| r.attempts).unwrap_or(1);
-    let every = Duration::from_millis(req.retry.as_ref().map(|r| r.every_ms).unwrap_or(0));
-    if req.retry.is_some() && matches!(spec.method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE") {
+    let retry = req.retry;
+    let started = Instant::now();
+    let every = Duration::from_millis(retry.map(|r| r.every_ms).unwrap_or(0));
+    if retry.is_some() && matches!(spec.method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE") {
         result.warnings.push(format!(
             "@retry repeats a {} request; use it on a read that polls for a result",
             spec.method
@@ -591,22 +678,29 @@ fn execute(
         match ctx.engine.send(&spec, timeout, &cancel) {
             Ok(resp) => {
                 let passed = evaluate(req, &resp, ctx, &mut result);
-                if passed || attempt == max_attempts {
+                if passed || !retry_continues(retry, attempt, started) {
                     break resp;
                 }
                 result.assertions.clear();
                 std::thread::sleep(every);
             }
-            Err(SendError::Timeout(t)) if attempt < max_attempts => {
-                result.warnings.push(format!(
-                    "attempt {attempt}/{max_attempts} timed out after {}",
-                    parser::format_duration(t.as_millis() as u64)
-                ));
+            Err(SendError::Timeout(t)) if retry_continues(retry, attempt, started) => {
+                result.warnings.push(timeout_note(retry, attempt, t));
                 std::thread::sleep(every);
             }
             Err(e) => {
                 let (kind, msg) = match e {
                     SendError::Transport(m) => (ErrorKind::Transport, m),
+                    SendError::Timeout(t) if ctx.options.timeout_as_failure => {
+                        note_attempt(&mut result, retry, attempt);
+                        result.outcome = Outcome::Failed;
+                        result.error_kind = Some(ErrorKind::Assertion);
+                        result.error = Some(format!(
+                            "timed out after {}",
+                            parser::format_duration(t.as_millis() as u64)
+                        ));
+                        return result;
+                    }
                     SendError::Timeout(t) => (
                         ErrorKind::Transport,
                         format!(
@@ -626,10 +720,7 @@ fn execute(
             }
         }
     };
-    if max_attempts > 1 {
-        result.attempt = Some(attempt);
-        result.attempts = Some(max_attempts);
-    }
+    note_attempt(&mut result, retry, attempt);
     result
         .warnings
         .extend(response.notes.iter().map(|n| r.redact(n)));

@@ -54,8 +54,11 @@ curl -sS -X POST "$BASE_URL/users" \
 - `@expect status`: `200`, `2xx`, `200|201|204`. Without it, any 2xx passes;
   add an explicit one for error tests (`@expect status 404`).
 - `@expect json <jq> <op> <value>`: ops `==` `!=` `>` `>=` `<` `<=`
-  `contains` `matches "<regex>"`, or `<jq> exists`. The value must be a JSON
-  literal (`"text"`, `42`, `true`, `null`); bare words are an error.
+  `contains` `in [<json array>]` `matches "<regex>"`, or `<jq> exists`. The
+  value must be a JSON literal (`"text"`, `42`, `true`, `null`); bare words
+  are an error. A `$NAME` in the value, in an `in` array, or in the jq
+  expression is an error at `--check` when nothing defines it. A capture that
+  never happened skips the request before it is sent.
 - `@capture NAME=<source>`: a jq expression (it need not start with `.`),
   `header <Name>`, or `status`. `NAME?=` writes only when the name is unset or
   empty. `NAME` is `[A-Z_][A-Z0-9_]*`. `$NAME` inside the expression is that
@@ -66,7 +69,8 @@ curl -sS -X POST "$BASE_URL/users" \
 - `@always` runs after `--bail`, for cleanup. It is still skipped when a
   variable it needs was never captured.
 - `@retry N every <duration>` repeats until the assertions pass (at most 20
-  attempts, including the first). Prefer it on GET.
+  attempts, including the first). `@retry until <duration> every <duration>`
+  stops at a deadline instead, with no attempt cap. Prefer either on GET.
 - `@safe` marks a request that does not change data. A read-only environment
   sends it. So does a request whose tag is listed in `safe_tags`.
 

@@ -105,6 +105,7 @@ pub enum JsonOp {
     Exists,
     Matches,
     Contains,
+    In,
 }
 
 impl JsonOp {
@@ -119,6 +120,7 @@ impl JsonOp {
             JsonOp::Exists => "exists",
             JsonOp::Matches => "matches",
             JsonOp::Contains => "contains",
+            JsonOp::In => "in",
         }
     }
 
@@ -133,6 +135,7 @@ impl JsonOp {
             "exists" => JsonOp::Exists,
             "matches" => JsonOp::Matches,
             "contains" => JsonOp::Contains,
+            "in" => JsonOp::In,
             _ => return None,
         })
     }
@@ -195,10 +198,15 @@ impl std::fmt::Display for Capture {
     }
 }
 
-/// `@retry <attempts> every <duration>`. `attempts` includes the first try.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `@retry <attempts> every <duration>`, or `@retry until <duration> every <duration>`.
+/// `attempts` includes the first try. `until_ms` is set instead of a count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Retry {
+    /// Total tries, including the first. Zero when `until_ms` is set.
     pub attempts: u32,
+    /// Deadline from the first attempt. Another try starts only when `every_ms` still fits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until_ms: Option<u64>,
     pub every_ms: u64,
 }
 

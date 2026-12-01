@@ -2,6 +2,11 @@
 
 **Blow the conch. Run your APIs.**
 
+[![CI](https://github.com/sankh-dev/sankh/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sankh-dev/sankh/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/sankh-dev/sankh)](https://github.com/sankh-dev/sankh/releases/latest)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
+[![Docs](https://img.shields.io/badge/docs-sankh.dev-black)](https://sankh.dev)
+
 Sankh is a very lightweight request manager. A collection is a plain folder of
 `.sh` files, each holding one `curl` command. One binary runs them in CI
 (`sankh run`) or serves a small web UI (`sankh serve`) where the server, not
@@ -37,7 +42,7 @@ sh pets/02-create.sh
 
 ```bash
 curl -fsSL https://sankh.dev/install.sh | sh                 # latest
-curl -fsSL https://sankh.dev/install.sh | SANKH_VERSION=0.13.3 sh
+curl -fsSL https://sankh.dev/install.sh | SANKH_VERSION=0.13.4 sh
 ```
 
 Or build from source (needs Rust and Node 22):
@@ -82,12 +87,15 @@ sankh run examples/petstore
 ## `sankh run`
 
 ```
-sankh run [PATH] [--env NAME] [--folder F]... [--tag T]... [--all]
-          [--check] [--allow-writes] [--report junit|json] [--report-file PATH|-] [--bail] [-v]
+sankh run [PATH]... [--env NAME] [--folder F]... [--tag T]... [--all]
+          [--check] [--allow-writes] [--timeout-as-failure]
+          [--report junit|json] [--report-file PATH|-] [--bail] [-v]
 ```
 
-- `PATH` is a request file or folder (default `.`). Folders run in order:
-  numeric prefix (`01-`), then name; override with `[order]` in `sankh.toml`.
+- `PATH` is one or more request files or folders (default `.`). Every path
+  must be in the same collection. A file named twice is run once, in the
+  order it first appears. Folders run in order: numeric prefix (`01-`), then
+  name; override with `[order]` in `sankh.toml`.
 - Repeated `--tag` is OR. Repeated `--folder` is OR. Using both is AND: a
   request matches if it is in **any** listed folder and has **any** listed tag.
 - Before sending anything, every selected file is parsed and its variables and
@@ -97,14 +105,18 @@ sankh run [PATH] [--env NAME] [--folder F]... [--tag T]... [--all]
   `read_only`, including ones that change data. Without it, GET and HEAD run,
   and so does a request marked `@safe` or tagged with one of that environment's
   `safe_tags`. Any other method is skipped and not sent. A skip is not a failure.
+- `--timeout-as-failure` counts a timeout as that request's failure (exit 1).
+  The other requests still run. DNS, connection and TLS errors stay exit 3.
 - `--report-file -` writes the report to stdout and human output to stderr.
+  The JSON report includes a `folders` array with one totals object per
+  folder, in first-seen order. The collection root is `"path": ""`.
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | All requests passed, or were skipped |
-| 1 | An `@expect` or `@capture` failed |
+| 1 | An `@expect` or `@capture` failed, or a timeout when `--timeout-as-failure` is set |
 | 2 | A file could not be read or built: unsupported flag, shell syntax, undefined variable, missing `@file`, bad URL; or a usage error |
-| 3 | A request could not be sent: DNS, connection, TLS, timeout |
+| 3 | A request could not be sent: DNS, connection, TLS, or a timeout |
 
 When several kinds of failure happen in one run, the highest number wins
 in the order 2, 3, 1.

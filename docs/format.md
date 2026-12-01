@@ -154,13 +154,19 @@ explicit expectation for tests that expect errors, e.g. `@expect status 404`.
 | `exists` | Non-null result |
 | `matches "<regex>"` | String matches the regex |
 | `contains <value>` | String contains substring, or array contains element |
+| `in <array>` | Value equals any element of a JSON array |
 
 - The value is a JSON literal: `"text"`, `42`, `true`, `null`, arrays or
   objects. Bare words are an error (`did you mean "word"?`).
 - The line is split from the right: the value is the trailing JSON literal and
   the operator is the token just before it, so the jq expression may itself
   contain operators and pipes (`.items | length > 0`).
-- Strings may embed variables: `@expect json .owner == "$USER_ID"`.
+- Strings may embed variables: `@expect json .owner == "$USER_ID"`. The same
+  applies to strings inside an `in` array and to `$NAME` inside the jq
+  expression. A name that is unset, and that no earlier file captures, is an
+  error at `--check` and nothing is sent. At run time, a capture that never
+  happened skips the request before it is sent. A name set in the environment,
+  even to an empty value, is expanded and the assertion runs.
 - The expression must produce exactly one value (except for `exists`).
 - A non-JSON response fails the assertion with a clear message.
 
@@ -204,14 +210,20 @@ and not sent.
 
 ```bash
 # @retry 5 every 2s
+# @retry until 5m every 2s
 ```
 
-Repeats the request until its assertions pass. `5` is the maximum number of
-attempts, including the first, and the maximum is 20. `every` is the pause
-between attempts (`500ms`, `2s`, `1m`). An assertion failure or a timeout is
-retried; a file or DNS error is not. Only the last attempt is captured. A
-POST, PUT, PATCH or DELETE prints a warning, because repeating it may create
-or change something more than once.
+`@retry 5 every 2s` repeats the request until its assertions pass. `5` is the
+maximum number of attempts, including the first, and the maximum is 20.
+`every` is the pause between attempts (`500ms`, `2s`, `1m`).
+
+`@retry until 5m every 2s` uses a deadline instead of a count. The deadline
+starts at the first attempt, and another attempt starts only when `every`
+still fits before it. This form has no 20-attempt cap.
+
+An assertion failure or a timeout is retried; a file or DNS error is not.
+Only the last attempt is captured. A POST, PUT, PATCH or DELETE prints a
+warning, because repeating it may create or change something more than once.
 
 See [Assertions and chaining](https://sankh.dev/docs/assertions) for worked examples, including
 arrays and a multi-step flow.

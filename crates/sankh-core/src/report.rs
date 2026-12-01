@@ -39,15 +39,60 @@ impl Summary {
     }
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct FolderSummary {
+    pub path: String,
+    #[serde(flatten)]
+    pub summary: Summary,
+}
+
+/// One summary per folder, in the order folders first appear. The collection
+/// root is an empty `path`.
+pub fn folder_summaries(results: &[RequestResult]) -> Vec<FolderSummary> {
+    let mut order: Vec<String> = Vec::new();
+    for r in results {
+        let folder = r
+            .path
+            .rsplit_once('/')
+            .map(|(dir, _)| dir.to_string())
+            .unwrap_or_default();
+        if !order.iter().any(|name| name == &folder) {
+            order.push(folder);
+        }
+    }
+    order
+        .into_iter()
+        .map(|path| {
+            let owned: Vec<RequestResult> = results
+                .iter()
+                .filter(|r| folder_of(&r.path) == path)
+                .cloned()
+                .collect();
+            FolderSummary {
+                path,
+                summary: Summary::of(&owned),
+            }
+        })
+        .collect()
+}
+
+fn folder_of(path: &str) -> String {
+    path.rsplit_once('/')
+        .map(|(dir, _)| dir.to_string())
+        .unwrap_or_default()
+}
+
 #[derive(Serialize)]
 struct JsonReport<'a> {
     collection: &'a str,
     summary: Summary,
+    folders: Vec<FolderSummary>,
     results: Vec<RequestResult>,
 }
 
 pub fn json(collection: &str, results: &[RequestResult]) -> String {
     let summary = Summary::of(results);
+    let folders = folder_summaries(results);
     let results = results
         .iter()
         .cloned()
@@ -61,6 +106,7 @@ pub fn json(collection: &str, results: &[RequestResult]) -> String {
     serde_json::to_string_pretty(&JsonReport {
         collection,
         summary,
+        folders,
         results,
     })
     .unwrap_or_default()
@@ -237,5 +283,21 @@ mod tests {
         assert_eq!(exit_code(&[ok.clone(), assertion.clone()]), 1);
         assert_eq!(exit_code(&[assertion.clone(), transport.clone()]), 3);
         assert_eq!(exit_code(&[transport, config, assertion]), 2);
+    }
+
+    #[test]
+    fn folder_totals_keep_first_seen_order() {
+        let mut root = RequestResult::new("list.sh".into(), "list".into());
+        root.outcome = Outcome::Passed;
+        let mut nested = RequestResult::new("pets/create.sh".into(), "create".into());
+        nested.outcome = Outcome::Skipped;
+        let folders = folder_summaries(&[nested.clone(), root.clone(), nested]);
+        assert_eq!(folders[0].path, "pets");
+        assert_eq!(folders[0].summary.skipped, 2);
+        assert_eq!(folders[1].path, "");
+        assert_eq!(folders[1].summary.passed, 1);
+        let out = json("api", &[root]);
+        assert!(out.contains("\"folders\""));
+        assert!(out.contains("\"path\": \"\""));
     }
 }

@@ -59,13 +59,14 @@ those folders. It talks over stdin and stdout and opens no network port.
 | `run` | Runs a request, folder or whole collection and returns the JSON report |
 
 `run` takes `collection`, and optionally `path` (a file or folder inside the
-collection), `env`, `folders`, `tags`, `bail` and `allow_writes`. Repeated
-tags are OR; a folder filter and a tag filter together are AND. When the
-chosen environment is `read_only`, GET, HEAD, `@safe` requests and tags listed
-in `safe_tags` are sent. Other methods are skipped and do not fail the run.
-`allow_writes` sends every selected request. Each call starts with fresh
-captures; requests in one call chain as they do in `sankh run`. Response
-bodies are truncated to keep results small.
+collection), `env`, `folders`, `tags`, `bail`, `allow_writes` and
+`timeout_as_failure`. Repeated tags are OR; a folder filter and a tag filter
+together are AND. When the chosen environment is `read_only`, GET, HEAD,
+`@safe` requests and tags listed in `safe_tags` are sent. Other methods are
+skipped and do not fail the run. `allow_writes` sends every selected request.
+`timeout_as_failure` counts a timeout as that request's failure. Each call
+starts with fresh captures; requests in one call chain as they do in
+`sankh run`. Response bodies are truncated to keep results small.
 
 ### Safety
 

@@ -27,7 +27,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Run a request file or every request in a folder
+    /// Run request files or every request in a folder
     Run(RunArgs),
     /// List requests in a collection
     List {
@@ -69,9 +69,9 @@ enum Command {
 
 #[derive(clap::Args)]
 struct RunArgs {
-    /// Request file or folder
+    /// Request files or folders. With no path, the current directory is used.
     #[arg(default_value = ".")]
-    path: PathBuf,
+    paths: Vec<PathBuf>,
     /// Environment name (environments/<name>.env)
     #[arg(short, long)]
     env: Option<String>,
@@ -97,6 +97,10 @@ struct RunArgs {
     /// Stop at the first failure. Requests marked `@always` still run.
     #[arg(long)]
     bail: bool,
+    /// Count a timeout as that request's failure (exit 1). DNS, connection
+    /// and TLS errors still make the run exit 3.
+    #[arg(long)]
+    timeout_as_failure: bool,
     /// Send writes to an environment marked `read_only` in sankh.toml.
     /// This allows every selected request, not only ones marked `@safe`.
     #[arg(long)]
@@ -171,7 +175,8 @@ fn cmd_run(args: RunArgs) -> Result<ExitCode> {
     if args.trust {
         return trust_removed();
     }
-    let roots = Collection::roots_for(&args.path)?;
+    let paths = args.paths;
+    let roots = Collection::roots_for(&paths[0])?;
     if roots.len() > 1 {
         let mut lines = Vec::new();
         for root in &roots {
@@ -182,19 +187,41 @@ fn cmd_run(args: RunArgs) -> Result<ExitCode> {
         }
         bail!(
             "{} contains {} collections:\n{}\nRun each path on its own.",
-            args.path.display(),
+            paths[0].display(),
             roots.len(),
             lines.join("\n")
         );
     }
     let collection = Collection::open(&roots[0])?;
-    let target = args.path.canonicalize()?;
+    let root = collection
+        .root
+        .canonicalize()
+        .unwrap_or_else(|_| collection.root.clone());
     let env = Env::load(&collection, args.env.as_deref())?;
     let filters = Filters {
         folders: args.folders,
         tags: args.tags,
     };
-    let files = select::select(&collection, &target, &filters)?;
+    let mut files = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for path in &paths {
+        let target = path
+            .canonicalize()
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        if target != root && !target.starts_with(&root) {
+            bail!(
+                "{} is not in the collection {}",
+                path.display(),
+                collection.name()
+            );
+        }
+        for file in select::select(&collection, &target, &filters)? {
+            let key = file.canonicalize().unwrap_or_else(|_| file.clone());
+            if seen.insert(key) {
+                files.push(file);
+            }
+        }
+    }
     if files.is_empty() {
         bail!("no requests matched");
     }
@@ -257,6 +284,7 @@ fn cmd_run(args: RunArgs) -> Result<ExitCode> {
     options.read_only = collection.config.is_read_only(env_name);
     options.safe_tags = collection.config.safe_tags(env_name);
     options.allow_writes = args.allow_writes;
+    options.timeout_as_failure = args.timeout_as_failure;
     options.env_name = env_name.map(str::to_string);
     let mut ctx = RunContext::new(env, options);
     let results = runner::run_all(&collection, &files, &mut ctx, args.bail);

@@ -491,3 +491,41 @@ fn run_refuses_a_folder_of_collections() {
         .stderr(predicate::str::contains("Pay"))
         .stderr(predicate::str::contains("Run each path"));
 }
+
+#[test]
+fn run_takes_several_paths_in_one_collection() {
+    let cfg = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "sankh.toml",
+        "name = \"One\"\ndefault_env = \"dev\"\n",
+    );
+    write(dir.path(), "environments/dev.env", "\n");
+    write(dir.path(), "a.sh", "curl http://example.test/a\n");
+    write(
+        &dir.path().join("pets"),
+        "b.sh",
+        "curl http://example.test/b\n",
+    );
+    write(dir.path(), "c.sh", "curl http://example.test/c\n");
+
+    sankh(cfg.path())
+        .args(["run", "--check"])
+        .arg(dir.path().join("pets/b.sh"))
+        .arg(dir.path().join("a.sh"))
+        .arg(dir.path().join("a.sh"))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("2 requests checked"));
+
+    let outside = tempfile::tempdir().unwrap();
+    write(outside.path(), "other.sh", "curl http://example.test/z\n");
+    sankh(cfg.path())
+        .args(["run", "--check"])
+        .arg(dir.path().join("a.sh"))
+        .arg(outside.path().join("other.sh"))
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("not in the collection"));
+}

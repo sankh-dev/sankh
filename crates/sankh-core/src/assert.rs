@@ -48,10 +48,46 @@ pub fn check_status(patterns: &[StatusPattern], status: u16) -> AssertionResult 
 pub fn resolve_value(src: &str, lookup: &impl Fn(&str) -> Option<String>) -> Result<Value, String> {
     let value: Value =
         serde_json::from_str(src).map_err(|_| format!("`{src}` is not a JSON literal"))?;
-    Ok(match value {
+    Ok(expand_value(value, lookup))
+}
+
+fn expand_value(value: Value, lookup: &impl Fn(&str) -> Option<String>) -> Value {
+    match value {
         Value::String(s) => Value::String(shell::expand(&s, lookup)),
+        Value::Array(items) => {
+            Value::Array(items.into_iter().map(|v| expand_value(v, lookup)).collect())
+        }
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(k, v)| (k, expand_value(v, lookup)))
+                .collect(),
+        ),
         other => other,
-    })
+    }
+}
+
+/// Names an `@expect` reads from the environment or from an earlier capture.
+pub fn expect_names(expects: &[crate::request::Expect]) -> Vec<String> {
+    use crate::request::Expect;
+    let mut names = Vec::new();
+    for expect in expects {
+        let Expect::Json { expr, value, .. } = expect else {
+            continue;
+        };
+        for name in crate::jq::referenced_vars(expr) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        if let Some(value) = value {
+            for name in crate::shell::referenced_vars(value) {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+    }
+    names
 }
 
 pub fn check_json(
@@ -130,6 +166,12 @@ pub fn check_json(
                 );
             }
         },
+        JsonOp::In => {
+            let Some(items) = expected.as_array() else {
+                return AssertionResult::fail(label, "`in` needs a JSON array");
+            };
+            items.iter().any(|item| json_eq(actual, item))
+        }
         JsonOp::Exists => unreachable!(),
     };
     if ok {
@@ -186,6 +228,9 @@ mod tests {
         assert!(check(".data.tags", JsonOp::Contains, Some("\"new\"")).passed);
         assert!(check(".data.deleted_at", JsonOp::Eq, Some("null")).passed);
         assert!(check(".data.id", JsonOp::Eq, Some("\"$USER_ID\"")).passed);
+        assert!(check(".data.name", JsonOp::In, Some(r#"["no","test"]"#)).passed);
+        assert!(!check(".data.name", JsonOp::In, Some(r#"["no","nope"]"#)).passed);
+        assert!(check(".data.id", JsonOp::In, Some(r#"["$USER_ID"]"#)).passed);
         let r = check(".data.qty", JsonOp::Lt, Some("2"));
         assert_eq!(r.message.as_deref(), Some("expected .data.qty < 2, got 3"));
         let r = check(".data.tags[]", JsonOp::Eq, Some("1"));
