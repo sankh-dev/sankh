@@ -1244,9 +1244,10 @@ mod tests {
                 .collect()
         };
         // An absolute path is rejected before the file is opened. `/etc/passwd`
-        // is not absolute on Windows.
+        // is not absolute on Windows. Forward slashes stay intact: a backslash
+        // in an unquoted curl word is an escape, so `C:\Windows` becomes `C:Windows`.
         let outside = if cfg!(windows) {
-            r"C:\Windows\System32\drivers\etc\hosts"
+            "C:/Windows/System32/drivers/etc/hosts"
         } else {
             "/etc/passwd"
         };

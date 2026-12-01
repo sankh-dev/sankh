@@ -4068,7 +4068,7 @@ dependencies = [
 
 [[package]]
 name = "sankh"
-version = "0.13.1"
+version = "0.13.2"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -4086,7 +4086,7 @@ dependencies = [
 
 [[package]]
 name = "sankh-core"
-version = "0.13.1"
+version = "0.13.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4117,7 +4117,7 @@ dependencies = [
 
 [[package]]
 name = "sankh-desktop"
-version = "0.13.1"
+version = "0.13.2"
 dependencies = [
  "anyhow",
  "sankh-core",
@@ -4132,7 +4132,7 @@ dependencies = [
 
 [[package]]
 name = "sankh-mcp"
-version = "0.13.1"
+version = "0.13.2"
 dependencies = [
  "anyhow",
  "rmcp",
@@ -4145,7 +4145,7 @@ dependencies = [
 
 [[package]]
 name = "sankh-server"
-version = "0.13.1"
+version = "0.13.2"
 dependencies = [
  "anyhow",
  "axum",

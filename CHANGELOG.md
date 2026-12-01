@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.2] - 2026-12-01
+
+### Fixed
+
+- **The 0.13.1 release plan rejected the workflow.** The Apple Silicon runner setting had swallowed the web UI build step, so cargo-dist wanted that step removed. The runner override is now its own table and the UI is still built into the binary.
+- **The Windows collection-path test uses a forward-slash absolute path.** A backslash in an unquoted curl word is an escape, so the 0.13.1 fixture never reached the absolute-path check.
+
 ## [0.13.1] - 2026-12-01
 
 ### Fixed
