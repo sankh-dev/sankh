@@ -30,6 +30,9 @@ pub fn parse(content: &str, file_name: &str) -> Request {
         description: None,
         tags: Vec::new(),
         timeout_ms: None,
+        retry: None,
+        skip_if_set: Vec::new(),
+        always: false,
         expects: Vec::new(),
         captures: Vec::new(),
         mode: Mode::Form,
@@ -260,7 +263,10 @@ curl -sS -X POST "$BASE_URL/users" \
                 .iter()
                 .all(|d| d.severity == Severity::Warning)
         );
-        assert_eq!(r.diagnostics.len(), 2);
+        assert_eq!(r.diagnostics.len(), 1);
+        assert!(r.diagnostics[0].message.contains("@frobnicate"));
+        assert_eq!(r.retry.as_ref().map(|r| r.attempts), Some(3));
+        assert_eq!(r.retry.as_ref().map(|r| r.every_ms), Some(1000));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! as they are and never re-read, so a value cannot inject syntax.
 
 use super::tokenize::{Seg, Word};
-use crate::diag::Diag;
+use crate::diag::{Diag, Span};
 
 /// What a variable resolves to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,7 +45,12 @@ pub fn expand(word: &Word, vars: &dyn Vars) -> Result<Value, Diag> {
         text: String::new(),
         deferred: false,
     };
-    for seg in &word.segs {
+    expand_segs(&word.segs, vars, &mut out)?;
+    Ok(out)
+}
+
+fn expand_segs(segs: &[Seg], vars: &dyn Vars, out: &mut Value) -> Result<(), Diag> {
+    for seg in segs {
         match seg {
             Seg::Lit(t) => out.text.push_str(t),
             Seg::Var {
@@ -53,25 +58,42 @@ pub fn expand(word: &Word, vars: &dyn Vars) -> Result<Value, Diag> {
                 default,
                 span,
                 ..
-            } => match vars.lookup(name) {
-                Lookup::Value(v) if v.is_empty() && default.is_some() => {
-                    out.text.push_str(default.as_deref().unwrap_or_default())
-                }
-                Lookup::Value(v) => out.text.push_str(&v),
-                Lookup::Deferred => out.deferred = true,
-                Lookup::Missing => match default {
-                    Some(d) => out.text.push_str(d),
-                    None => {
-                        return Err(Diag::error(format!("variable {name} is not defined"))
-                            .config()
-                            .at(*span)
-                            .help(vars.define_hint()));
-                    }
-                },
-            },
+            } => expand_var(name, default.as_deref(), *span, vars, out)?,
         }
     }
-    Ok(out)
+    Ok(())
+}
+
+/// Expands one variable. A non-empty value is inserted as text and the default
+/// is not touched, so names inside it need not be defined. An unset or empty
+/// value expands the default once; those values are not scanned again.
+fn expand_var(
+    name: &str,
+    default: Option<&[Seg]>,
+    span: Span,
+    vars: &dyn Vars,
+    out: &mut Value,
+) -> Result<(), Diag> {
+    match vars.lookup(name) {
+        // Set to a real value: the fallback is unused, so its names may be undefined.
+        Lookup::Value(v) if !(v.is_empty() && default.is_some()) => {
+            out.text.push_str(&v);
+            Ok(())
+        }
+        // Captured by an earlier file that has not run yet. The fallback is
+        // not required now; if the capture never happens, expansion fails then.
+        Lookup::Deferred => {
+            out.deferred = true;
+            Ok(())
+        }
+        Lookup::Value(_) | Lookup::Missing => match default {
+            Some(segs) => expand_segs(segs, vars, out),
+            None => Err(Diag::error(format!("variable {name} is not defined"))
+                .config()
+                .at(span)
+                .help(vars.define_hint())),
+        },
+    }
 }
 
 #[cfg(test)]
@@ -120,5 +142,35 @@ mod tests {
         assert_eq!(e.message, "variable TOKEN is not defined");
         assert_eq!(e.kind, crate::diag::ErrorKind::Config);
         assert_eq!(e.span.map(|s| (s.start, s.end)), Some((2, 8)));
+    }
+
+    #[test]
+    fn defaults_expand_variables_once() {
+        let text = |s: &str| run(s).unwrap().text;
+        assert_eq!(text("${A:-$NOPE}"), "1");
+        assert_eq!(text("${NOPE:-$A}"), "1");
+        assert_eq!(text("${NOPE:-prefix-$A}"), "prefix-1");
+        assert_eq!(text("${NOPE:-${A}}"), "1");
+        assert_eq!(text("${EMPTY:-$A}"), "1");
+        // A value is inserted as text and not expanded again.
+        assert_eq!(text("${NOPE:-$TRICKY}"), "$A `x` $(y) '\"");
+    }
+
+    #[test]
+    fn a_set_value_does_not_require_the_fallback() {
+        assert_eq!(run("${A:-$MISSING}").unwrap().text, "1");
+    }
+
+    #[test]
+    fn a_deferred_value_does_not_require_the_fallback() {
+        let v = run("${LATER:-$MISSING}").unwrap();
+        assert!(v.deferred);
+        assert!(v.text.is_empty());
+    }
+
+    #[test]
+    fn an_unset_value_requires_the_fallback() {
+        let e = run("${NOPE:-$MISSING}").unwrap_err();
+        assert_eq!(e.message, "variable MISSING is not defined");
     }
 }

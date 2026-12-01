@@ -4,13 +4,15 @@
 
 ```
 sankh run [PATH] [--env NAME] [--folder F]... [--tag T]... [--all]
-          [--check] [--report junit|json] [--report-file PATH|-] [--bail] [-v]
+          [--check] [--allow-writes] [--report junit|json] [--report-file PATH|-] [--bail] [-v]
 ```
 
 - `PATH` is a request file or folder (default `.`). Folders run in order:
   numeric prefix (`01-`), then name; override with `[order]` in `sankh.toml`.
-- `--folder` and `--tag` are repeatable; a request matches if it is in **any**
-  listed folder and has **any** listed tag.
+- Repeated `--tag` is OR. Repeated `--folder` is OR. Using both is AND: a
+  request matches if it is in **any** listed folder and has **any** listed tag.
+- `--allow-writes` sends methods other than GET and HEAD when
+  `[env.<name>] read_only = true`.
 - Before sending anything, every selected file is checked: flags, quoting,
   variables and `@file` paths. If any file has an error, all errors are
   printed with their file, line and column, and nothing is sent.
@@ -29,7 +31,7 @@ same run, so a login request can feed its token to the rest of the collection
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | All requests passed |
+| 0 | All requests passed, or were skipped |
 | 1 | An `@expect` or `@capture` failed |
 | 2 | A file could not be read or built (unsupported flag, shell syntax, undefined variable, missing `@file`, bad URL), or a usage error. Nothing was sent. |
 | 3 | A request could not be sent: DNS, connection, TLS or timeout |

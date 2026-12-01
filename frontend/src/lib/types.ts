@@ -189,7 +189,7 @@ export interface ResponseView {
 export interface RequestResult {
 	path: string;
 	name: string;
-	outcome: 'passed' | 'failed' | 'error' | 'cancelled';
+	outcome: 'passed' | 'failed' | 'error' | 'cancelled' | 'skipped';
 	/** Why an `error` / `failed` outcome happened. */
 	error_kind?: ErrorKind;
 	request?: RequestView;
@@ -202,6 +202,9 @@ export interface RequestResult {
 	/** TLS certificate checks were skipped (`-k`). */
 	insecure?: boolean;
 	duration_ms: number;
+	/** Present when `@retry` ran more than once. */
+	attempt?: number;
+	attempts?: number;
 }
 
 export interface Summary {
@@ -210,6 +213,7 @@ export interface Summary {
 	failed: number;
 	errors: number;
 	cancelled: number;
+	skipped: number;
 	duration_ms: number;
 }
 

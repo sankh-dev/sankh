@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.13.0] - 2026-12-01
+
+### Added
+
+- **Variables inside a default.** `${NAME:-$OTHER}` and `${NAME:-prefix-$OTHER}` expand again, once, and the inserted text is not read again. `$(...)` and backticks stay errors. `--check` asks for the fallback only when the name is unset or empty and no earlier file captures it. 0.9.1 expanded `$OTHER` inside a default; 0.11.0 and 0.12.0 rejected it, so those files failed `--check` and nothing was sent.
+- **`@capture NAME?=source`** sets the variable only when it is unset or empty, so a pinned id stays pinned.
+- **`@skip-if-set NAME`** skips the request (it is not a failure, and nothing is sent) when that variable already has a value.
+- **A missing capture skips later requests** that need it, instead of sending them. The outcome is skipped, not failed.
+- **`@always`** still runs after `--bail`. It is skipped, and not sent, when a variable it needs was never captured.
+- **`[env.<name>] read_only = true`** in `sankh.toml` refuses anything other than GET and HEAD. `--allow-writes` overrides it for that run.
+- **`@retry N every <duration>`** repeats a request until its assertions pass, up to 20 attempts including the first. It retries an assertion failure or a timeout, and captures only the last attempt. POST, PUT, PATCH and DELETE print a warning.
+- **`unmask`** in `sankh.toml` lists variable names that stay visible even when the name contains KEY, TOKEN, SECRET, PASSWORD, PASSWD, AUTH or COOKIE.
+- **A folder line** in the end-of-run summary.
+
+### Changed
+
+- **Captures run when an assertion failed**, so a later cleanup request still has the id. A capture that itself fails still fails the request.
+- **`@capture` accepts any jq expression** `jq` accepts, including ones that do not start with `.`. `$NAME` inside jq is the variable's value as a string.
+- **`sankh trust` and `--trust`** name the 0.11.0 removal: request files are not executed, so there is nothing to trust.
+
 ## [0.12.0] - 2026-10-30
 
 ### Added

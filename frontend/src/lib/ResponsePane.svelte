@@ -72,7 +72,7 @@
 		{/if}
 
 		{#if result.error}
-			<div class="error">
+			<div class={result.outcome === 'skipped' ? 'skip' : 'error'}>
 				{#if result.outcome === 'error' && result.error_kind && ERROR_KINDS[result.error_kind]}
 					<strong class="kind">{ERROR_KINDS[result.error_kind]}</strong>
 				{/if}
@@ -213,7 +213,8 @@
 		background: var(--fail-bg);
 		color: var(--fail);
 	}
-	.outcome.cancelled {
+	.outcome.cancelled,
+	.outcome.skipped {
 		background: var(--warn-bg);
 		color: var(--warn);
 	}
@@ -244,10 +245,16 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.error {
+	.error,
+	.skip {
 		padding: 8px 12px;
-		color: var(--fail);
 		border-bottom: 1px solid var(--border);
+	}
+	.error {
+		color: var(--fail);
+	}
+	.skip {
+		color: var(--warn);
 	}
 	.error .kind {
 		display: block;

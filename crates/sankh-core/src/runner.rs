@@ -38,6 +38,9 @@ pub enum Outcome {
     Error,
     /// Stopped by the user before it finished.
     Cancelled,
+    /// Not sent: a required capture never happened, or `@skip-if-set` matched.
+    /// A skip is not a failure.
+    Skipped,
 }
 
 /// What was sent, for display.
@@ -109,6 +112,12 @@ pub struct RequestResult {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub insecure: bool,
     pub duration_ms: f64,
+    /// Which try this result is, when `@retry` ran more than once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<u32>,
+    /// Total tries `@retry` allowed, including the first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempts: Option<u32>,
 }
 
 impl RequestResult {
@@ -127,6 +136,8 @@ impl RequestResult {
             diagnostics: Vec::new(),
             insecure: false,
             duration_ms: 0.0,
+            attempt: None,
+            attempts: None,
         }
     }
 
@@ -139,12 +150,20 @@ impl RequestResult {
     /// The exit-code class of this result, if it did not pass.
     pub fn failure_kind(&self) -> Option<ErrorKind> {
         match self.outcome {
-            Outcome::Passed => None,
+            Outcome::Passed | Outcome::Skipped => None,
             Outcome::Failed => Some(ErrorKind::Assertion),
             Outcome::Error => Some(self.error_kind.unwrap_or(ErrorKind::Transport)),
             Outcome::Cancelled => Some(ErrorKind::Transport),
         }
     }
+}
+
+/// A failed, errored or cancelled request stops a `--bail` run. A skip does not.
+pub fn stops_the_run(outcome: Outcome) -> bool {
+    matches!(
+        outcome,
+        Outcome::Failed | Outcome::Error | Outcome::Cancelled
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -159,6 +178,14 @@ pub struct RunOptions {
     pub env_proxy: bool,
     /// Hosts requests may reach (`sankh serve --allow-target/--deny-target`).
     pub policy: Option<Arc<HostPolicy>>,
+    /// The selected environment refuses non-GET/HEAD requests.
+    pub read_only: bool,
+    /// Overrides `read_only` for this run.
+    pub allow_writes: bool,
+    /// Environment name, for the read-only error.
+    pub env_name: Option<String>,
+    /// Variable names listed in `unmask` in `sankh.toml`.
+    pub unmask: Vec<String>,
 }
 
 impl RunOptions {
@@ -175,6 +202,10 @@ impl RunOptions {
                 .map_or(http::DEFAULT_MAX_BODY, |b| b as usize),
             env_proxy: c.config.env_proxy.unwrap_or(true),
             policy: None,
+            read_only: false,
+            allow_writes: false,
+            env_name: None,
+            unmask: c.config.unmask.clone(),
         }
     }
 
@@ -192,11 +223,13 @@ pub struct RunContext {
     pub options: RunOptions,
     engine: Engine,
     warned_insecure: bool,
+    /// Capture names an earlier request in this run was supposed to set, and did not.
+    missed: BTreeSet<String>,
 }
 
 impl RunContext {
     pub fn new(env: Env, options: RunOptions) -> RunContext {
-        let redactor = Redactor::from_vars(&env.resolved());
+        let redactor = Redactor::from_vars_unmasked(&env.resolved(), &options.unmask);
         let mut engine = Engine::default();
         engine.env_proxy = options.env_proxy;
         engine.max_body = options.max_body;
@@ -207,6 +240,7 @@ impl RunContext {
             options,
             engine,
             warned_insecure: false,
+            missed: BTreeSet::new(),
         }
     }
 }
@@ -317,7 +351,7 @@ pub fn preflight(
     if !checks.iter().any(FileCheck::has_errors) {
         return None;
     }
-    let redactor = Redactor::from_vars(&env.resolved());
+    let redactor = Redactor::from_vars_unmasked(&env.resolved(), &collection.config.unmask);
     Some(
         checks
             .into_iter()
@@ -358,7 +392,9 @@ pub fn run_request(collection: &Collection, file: &Path, ctx: &mut RunContext) -
     let mut result = match std::fs::read_to_string(file) {
         Ok(content) => {
             let req = collection.parse_file(file, &content);
-            execute(collection, &req, &content, ctx)
+            let result = execute(collection, &req, &content, ctx);
+            note_captures(&req, ctx);
+            result
         }
         Err(e) => {
             let mut r = RequestResult::new(rel.clone(), rel.clone());
@@ -371,6 +407,58 @@ pub fn run_request(collection: &Collection, file: &Path, ctx: &mut RunContext) -
     result
 }
 
+/// Runs `files` in order. After a failure, `--bail` skips the rest except
+/// requests marked `@always`.
+pub fn run_all(
+    collection: &Collection,
+    files: &[PathBuf],
+    ctx: &mut RunContext,
+    bail: bool,
+) -> Vec<RequestResult> {
+    let mut results = Vec::new();
+    let mut stopped = false;
+    for file in files {
+        if ctx.options.cancelled() {
+            break;
+        }
+        if stopped && !file_always(collection, file) {
+            continue;
+        }
+        let result = run_request(collection, file, ctx);
+        if bail && stops_the_run(result.outcome) {
+            stopped = true;
+        }
+        results.push(result);
+    }
+    results
+}
+
+fn file_always(collection: &Collection, file: &Path) -> bool {
+    std::fs::read_to_string(file)
+        .map(|content| collection.parse_file(file, &content).always)
+        .unwrap_or(false)
+}
+
+/// A capture that did not leave a non-empty value is missing for later requests.
+fn note_captures(req: &Request, ctx: &mut RunContext) {
+    for c in &req.captures {
+        let set = ctx.env.get(&c.var).is_some_and(|v| !v.is_empty());
+        if set {
+            ctx.missed.remove(&c.var);
+        } else {
+            ctx.missed.insert(c.var.clone());
+        }
+    }
+}
+
+fn undefined_var(diags: &[Diagnostic]) -> Option<&str> {
+    diags.iter().find_map(|d| {
+        d.message
+            .strip_prefix("variable ")
+            .and_then(|rest| rest.strip_suffix(" is not defined"))
+    })
+}
+
 fn execute(
     collection: &Collection,
     req: &Request,
@@ -378,6 +466,13 @@ fn execute(
     ctx: &mut RunContext,
 ) -> RequestResult {
     let mut result = RequestResult::new(String::new(), req.name.clone());
+    for name in &req.skip_if_set {
+        if ctx.env.get(name).is_some_and(|v| !v.is_empty()) {
+            result.outcome = Outcome::Skipped;
+            result.error = Some(format!("skipped: {name} is set"));
+            return result;
+        }
+    }
     let unmasked = Redactor::default();
     let shown = |ctx: &RunContext| -> Redactor {
         if ctx.options.reveal_secrets {
@@ -414,11 +509,33 @@ fn execute(
     };
     apply_diagnostics(&mut result, diags, &shown(ctx));
     let Some(spec) = spec else {
+        if let Some(name) = undefined_var(&result.diagnostics) {
+            if ctx.missed.contains(name) {
+                result.outcome = Outcome::Skipped;
+                result.error_kind = None;
+                result.error = Some(format!("skipped: {name} was never captured"));
+                return result;
+            }
+        }
         if result.error.is_none() {
             result.fail(ErrorKind::Parse, "the request could not be read".into());
         }
         return result;
     };
+
+    if ctx.options.read_only && !ctx.options.allow_writes {
+        let method = spec.method.as_str();
+        if method != "GET" && method != "HEAD" {
+            let env = ctx.options.env_name.as_deref().unwrap_or("this");
+            result.fail(
+                ErrorKind::Config,
+                format!(
+                    "environment {env} is read-only; {method} is refused (pass --allow-writes)"
+                ),
+            );
+            return result;
+        }
+    }
 
     if spec.options.insecure {
         result.insecure = true;
@@ -436,78 +553,98 @@ fn execute(
         .or(req.timeout())
         .unwrap_or(ctx.options.timeout);
     let cancel = ctx.options.cancel.clone();
-    let response = match ctx.engine.send(&spec, timeout, &cancel) {
-        Ok(resp) => resp,
-        Err(e) => {
-            let (kind, msg) = match e {
-                SendError::Transport(m) => (ErrorKind::Transport, m),
-                SendError::Timeout(t) => (
-                    ErrorKind::Transport,
-                    format!(
-                        "timed out after {}",
-                        parser::format_duration(t.as_millis() as u64)
-                    ),
-                ),
-                SendError::Config(m) => (ErrorKind::Config, m),
-                SendError::Cancelled => {
-                    result.outcome = Outcome::Cancelled;
-                    result.error = Some("cancelled".into());
-                    return result;
-                }
-            };
-            result.fail(kind, r.redact(&msg));
+    let max_attempts = req.retry.as_ref().map(|r| r.attempts).unwrap_or(1);
+    let every = Duration::from_millis(req.retry.as_ref().map(|r| r.every_ms).unwrap_or(0));
+    if req.retry.is_some() && matches!(spec.method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE") {
+        result.warnings.push(format!(
+            "@retry repeats a {} request; use it on a read that polls for a result",
+            spec.method
+        ));
+    }
+
+    let mut attempt = 0u32;
+    let response = loop {
+        attempt += 1;
+        if ctx.options.cancelled() {
+            result.outcome = Outcome::Cancelled;
+            result.error = Some("cancelled".into());
             return result;
         }
+        match ctx.engine.send(&spec, timeout, &cancel) {
+            Ok(resp) => {
+                let passed = evaluate(req, &resp, ctx, &mut result);
+                if passed || attempt == max_attempts {
+                    break resp;
+                }
+                result.assertions.clear();
+                std::thread::sleep(every);
+            }
+            Err(SendError::Timeout(t)) if attempt < max_attempts => {
+                result.warnings.push(format!(
+                    "attempt {attempt}/{max_attempts} timed out after {}",
+                    parser::format_duration(t.as_millis() as u64)
+                ));
+                std::thread::sleep(every);
+            }
+            Err(e) => {
+                let (kind, msg) = match e {
+                    SendError::Transport(m) => (ErrorKind::Transport, m),
+                    SendError::Timeout(t) => (
+                        ErrorKind::Transport,
+                        format!(
+                            "timed out after {}",
+                            parser::format_duration(t.as_millis() as u64)
+                        ),
+                    ),
+                    SendError::Config(m) => (ErrorKind::Config, m),
+                    SendError::Cancelled => {
+                        result.outcome = Outcome::Cancelled;
+                        result.error = Some("cancelled".into());
+                        return result;
+                    }
+                };
+                result.fail(kind, r.redact(&msg));
+                return result;
+            }
+        }
     };
+    if max_attempts > 1 {
+        result.attempt = Some(attempt);
+        result.attempts = Some(max_attempts);
+    }
     result
         .warnings
         .extend(response.notes.iter().map(|n| r.redact(n)));
 
-    let env = &ctx.env;
-    let lookup = |name: &str| env.get(name).cloned();
-    for patterns in req.status_expectations() {
-        result
-            .assertions
-            .push(assert::check_status(&patterns, response.status));
-    }
-    for e in &req.expects {
-        if let Expect::Json { expr, op, value } = e {
-            let mut a = assert::check_json(expr, *op, value.as_deref(), &response.body, &lookup);
-            if response.body_truncated {
-                a.passed = false;
-                a.message = Some(capped_message(ctx.options.max_body));
-            }
-            result.assertions.push(a);
-        }
-    }
-
     let all_passed = result.assertions.iter().all(|a| a.passed);
-    if all_passed {
-        for c in &req.captures {
-            if response.body_truncated
-                && matches!(c.source, crate::request::CaptureSource::Jq { .. })
-            {
-                result.error = Some(format!(
-                    "capture {} failed: {}",
-                    c.var,
-                    capped_message(ctx.options.max_body)
-                ));
-                continue;
+    // A capture is kept even when an assertion failed: the id is usually still
+    // valid, and a later cleanup step needs it. `@retry` captures the last try.
+    for c in &req.captures {
+        if response.body_truncated && matches!(c.source, crate::request::CaptureSource::Jq { .. }) {
+            result.error = Some(format!(
+                "capture {} failed: {}",
+                c.var,
+                capped_message(ctx.options.max_body)
+            ));
+            continue;
+        }
+        if c.if_unset && ctx.env.get(&c.var).is_some_and(|v| !v.is_empty()) {
+            continue;
+        }
+        let lookup = |name: &str| ctx.env.get(name).cloned();
+        match capture::extract(&c.source, &response, &lookup) {
+            Ok(value) => {
+                if ctx.redactor.masks(&c.var) {
+                    ctx.redactor.add(&value);
+                }
+                ctx.env.captures.insert(c.var.clone(), value.clone());
+                result.captures.push(CapturedValue {
+                    name: c.var.clone(),
+                    value,
+                });
             }
-            match capture::extract(&c.source, &response) {
-                Ok(value) => {
-                    if redact::is_secret_name(&c.var) {
-                        ctx.redactor.add(&value);
-                    }
-                    ctx.env.captures.insert(c.var.clone(), value.clone());
-                    result.captures.push(CapturedValue {
-                        name: c.var.clone(),
-                        value,
-                    });
-                }
-                Err(msg) => {
-                    result.error = Some(format!("capture {} failed: {msg}", c.var));
-                }
+            Err(msg) => {
+                result.error = Some(format!("capture {} failed: {msg}", c.var));
             }
         }
     }
@@ -533,6 +670,32 @@ fn execute(
         result.error_kind = Some(ErrorKind::Assertion);
     }
     result
+}
+
+/// Runs the request's assertions against one response. Returns whether they all passed.
+fn evaluate(
+    req: &Request,
+    response: &Response,
+    ctx: &RunContext,
+    result: &mut RequestResult,
+) -> bool {
+    let lookup = |name: &str| ctx.env.get(name).cloned();
+    for patterns in req.status_expectations() {
+        result
+            .assertions
+            .push(assert::check_status(&patterns, response.status));
+    }
+    for e in &req.expects {
+        if let Expect::Json { expr, op, value } = e {
+            let mut a = assert::check_json(expr, *op, value.as_deref(), &response.body, &lookup);
+            if response.body_truncated {
+                a.passed = false;
+                a.message = Some(capped_message(ctx.options.max_body));
+            }
+            result.assertions.push(a);
+        }
+    }
+    result.assertions.iter().all(|a| a.passed)
 }
 
 fn capped_message(max_body: usize) -> String {

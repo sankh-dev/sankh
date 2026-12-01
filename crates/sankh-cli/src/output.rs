@@ -78,6 +78,11 @@ impl Printer {
             Outcome::Failed => (red("✗"), red(&r.name)),
             Outcome::Error => (red("!"), red(&r.name)),
             Outcome::Cancelled => (yellow("-"), yellow(&r.name)),
+            Outcome::Skipped => (yellow("○"), r.name.clone()),
+        };
+        let name = match (r.attempt, r.attempts) {
+            (Some(n), Some(of)) if of > 1 => format!("{name} (attempt {n}/{of})"),
+            _ => name,
         };
         let mut meta = Vec::new();
         if let Some(resp) = &r.response {
@@ -112,7 +117,12 @@ impl Printer {
         }
         if let Some(e) = &r.error {
             for l in e.lines() {
-                self.line(&format!("    {}", red(l)));
+                let painted = if r.outcome == Outcome::Skipped {
+                    dim(l)
+                } else {
+                    red(l)
+                };
+                self.line(&format!("    {painted}"));
             }
         }
         for c in &r.captures {
@@ -121,7 +131,7 @@ impl Printer {
                 dim(&format!("captured {}={}", c.name, c.value))
             ));
         }
-        let show_body = self.verbose || r.outcome != Outcome::Passed;
+        let show_body = self.verbose || matches!(r.outcome, Outcome::Failed | Outcome::Error);
         if show_body {
             if let Some(resp) = &r.response {
                 let body = resp.body.trim();
@@ -138,7 +148,8 @@ impl Printer {
         }
     }
 
-    pub fn summary(&self, s: &Summary) {
+    pub fn summary(&self, results: &[RequestResult]) {
+        let s = Summary::of(results);
         let mut parts = vec![green(&format!("{} passed", s.passed))];
         if s.failed > 0 {
             parts.push(red(&format!("{} failed", s.failed)));
@@ -146,10 +157,46 @@ impl Printer {
         if s.errors > 0 {
             parts.push(red(&format!("{} errors", s.errors)));
         }
+        if s.skipped > 0 {
+            parts.push(yellow(&format!("{} skipped", s.skipped)));
+        }
         self.line(&format!(
             "\n{}  {}",
             parts.join(", "),
             dim(&format!("{:.0}ms", s.duration_ms))
         ));
+        let mut folders: Vec<(String, Vec<&RequestResult>)> = Vec::new();
+        for r in results {
+            let folder = r
+                .path
+                .rsplit_once('/')
+                .map(|(dir, _)| dir.to_string())
+                .unwrap_or_default();
+            match folders.iter_mut().find(|(name, _)| name == &folder) {
+                Some((_, list)) => list.push(r),
+                None => folders.push((folder, vec![r])),
+            }
+        }
+        if folders.iter().any(|(name, _)| !name.is_empty()) {
+            for (folder, list) in folders {
+                let s = Summary::of(&list.into_iter().cloned().collect::<Vec<_>>());
+                let label = if folder.is_empty() {
+                    "(root)".to_string()
+                } else {
+                    format!("{folder}/")
+                };
+                let mut bits = vec![format!("{} passed", s.passed)];
+                if s.failed > 0 {
+                    bits.push(format!("{} failed", s.failed));
+                }
+                if s.errors > 0 {
+                    bits.push(format!("{} errors", s.errors));
+                }
+                if s.skipped > 0 {
+                    bits.push(format!("{} skipped", s.skipped));
+                }
+                self.line(&format!("  {}  {}", label, dim(&bits.join(", "))));
+            }
+        }
     }
 }

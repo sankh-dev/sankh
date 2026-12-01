@@ -107,7 +107,8 @@ with `` `.data[].id` produced 2 values; expected one ``. Wrap the iteration in
 ```
 
 - `NAME` uses uppercase letters, digits and `_`.
-- Captures run only when every assertion in the file passed.
+- Captures run even when an assertion failed, so a later cleanup request still
+  has the id.
 - A `null` result, a missing value or several values fail the request.
 - Strings are stored without quotes. Objects and arrays are stored as compact
   JSON, so `@capture USERS=.data` stores
@@ -212,12 +213,14 @@ secrets (see [Secrets and safety](secrets-safety.md)).
 - Captures flow in run order: numeric prefixes (`01-`, `02-`) first, then
   names. Use `[order]` in `sankh.toml` to override it (see
   [Collection format](format.md#ordering)).
-- Without `--bail`, a run keeps going after a failure, and later steps run
-  with the variable unset. Use `sankh run --bail` to stop at the first failure.
-- Running a single file starts with no captures, so Sankh warns:
+- Without `--bail`, a run keeps going after a failure. A later request whose
+  variable was never captured is skipped and not sent. Use `sankh run --bail`
+  to stop at the first failure; `# @always` still runs, for cleanup.
+- Running a single file starts with no captures. A variable nothing defines is an
+  error, and nothing is sent:
 
   ```text
-  warning: $PET_ID is not set (define it in an env file, .env.local or the process environment)
+  error: variable PET_ID is not defined
   ```
 
   Pass the values through the process environment instead:
@@ -241,4 +244,6 @@ Lowest to highest priority:
 4. Values captured earlier in the run
 
 A capture therefore overrides a variable of the same name from any env file or
-the process environment.
+the process environment. `@capture NAME?=source` does not: it writes only when
+the name is unset or empty. `# @skip-if-set NAME` skips that request when the
+name is already set.

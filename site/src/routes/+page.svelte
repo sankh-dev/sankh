@@ -277,7 +277,7 @@
 			<table class="exit">
 				<thead><tr><th>Exit</th><th>Meaning</th></tr></thead>
 				<tbody>
-					<tr><td>0</td><td>All requests passed</td></tr>
+					<tr><td>0</td><td>All requests passed, or were skipped</td></tr>
 					<tr><td>1</td><td>An assertion or capture failed</td></tr>
 					<tr><td>2</td><td>A file has an error; nothing was sent</td></tr>
 					<tr><td>3</td><td>A request could not be sent (DNS, TLS, timeout)</td></tr>

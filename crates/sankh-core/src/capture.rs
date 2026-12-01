@@ -5,7 +5,11 @@ use crate::request::CaptureSource;
 use crate::runner::Response;
 use serde_json::Value;
 
-pub fn extract(source: &CaptureSource, response: &Response) -> Result<String, String> {
+pub fn extract(
+    source: &CaptureSource,
+    response: &Response,
+    lookup: &impl Fn(&str) -> Option<String>,
+) -> Result<String, String> {
     match source {
         CaptureSource::Status => Ok(response.status.to_string()),
         CaptureSource::Header { name } => response
@@ -13,7 +17,7 @@ pub fn extract(source: &CaptureSource, response: &Response) -> Result<String, St
             .map(str::to_string)
             .ok_or_else(|| format!("response has no `{name}` header")),
         CaptureSource::Jq { expr } => {
-            let outputs = jq::run(expr, &response.body).map_err(|e| e.to_string())?;
+            let outputs = jq::run(expr, &response.body, lookup).map_err(|e| e.to_string())?;
             match outputs.as_slice() {
                 [] | [Value::Null] => Err(format!("`{expr}` is null or missing")),
                 [Value::String(s)] => Ok(s.clone()),
@@ -44,22 +48,29 @@ mod tests {
     fn extracts_values() {
         let r = resp();
         let jq = |e: &str| CaptureSource::Jq { expr: e.into() };
-        assert_eq!(extract(&jq(".data.token"), &r).unwrap(), "t0k3n");
-        assert_eq!(extract(&jq(".data.id"), &r).unwrap(), "7");
-        assert_eq!(extract(&jq(".data.obj"), &r).unwrap(), r#"{"a":1}"#);
-        assert!(extract(&jq(".data.missing"), &r).is_err());
-        assert!(extract(&jq(".data.items[]"), &r).is_err());
+        assert_eq!(extract(&jq(".data.token"), &r, &|_| None).unwrap(), "t0k3n");
+        assert_eq!(extract(&jq(".data.id"), &r, &|_| None).unwrap(), "7");
+        assert_eq!(
+            extract(&jq(".data.obj"), &r, &|_| None).unwrap(),
+            r#"{"a":1}"#
+        );
+        assert!(extract(&jq(".data.missing"), &r, &|_| None).is_err());
+        assert!(extract(&jq(".data.items[]"), &r, &|_| None).is_err());
         assert_eq!(
             extract(
                 &CaptureSource::Header {
                     name: "x-request-id".into()
                 },
-                &r
+                &r,
+                &|_| None
             )
             .unwrap(),
             "r-1"
         );
-        assert_eq!(extract(&CaptureSource::Status, &r).unwrap(), "201");
+        assert_eq!(
+            extract(&CaptureSource::Status, &r, &|_| None).unwrap(),
+            "201"
+        );
     }
 
     #[test]
@@ -69,15 +80,24 @@ mod tests {
             ..Default::default()
         };
         let jq = |e: &str| CaptureSource::Jq { expr: e.into() };
-        assert_eq!(extract(&jq(".data[0].id"), &r).unwrap(), "u_1");
+        assert_eq!(extract(&jq(".data[0].id"), &r, &|_| None).unwrap(), "u_1");
         let top = Response {
             body: br#"[{"id":"PROD001"}]"#.to_vec(),
             ..Default::default()
         };
-        assert_eq!(extract(&jq(".[0].id"), &top).unwrap(), "PROD001");
+        assert_eq!(extract(&jq(".[0].id"), &top, &|_| None).unwrap(), "PROD001");
         assert_eq!(
-            extract(&jq(".data"), &r).unwrap(),
+            extract(&jq(".data"), &r, &|_| None).unwrap(),
             r#"[{"id":"u_1"},{"id":"u_2"}]"#
+        );
+        assert_eq!(
+            extract(
+                &jq(".data | map(select(.id == \"u_2\")) | .[0].id"),
+                &r,
+                &|_| None
+            )
+            .unwrap(),
+            "u_2"
         );
     }
 }

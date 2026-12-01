@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 static VAR_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Z_][A-Z0-9_]*$").unwrap());
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9_-]+$").unwrap());
 
-const LATER_ANNOTATIONS: &[&str] = &["require", "secret", "retry", "skip", "delay", "depends"];
+const LATER_ANNOTATIONS: &[&str] = &["require", "secret", "skip", "delay", "depends"];
 
 /// Parses a duration such as `500ms`, `10s`, `2m` or a bare number of
 /// seconds, returning milliseconds.
@@ -106,6 +106,36 @@ pub(crate) fn parse_header_line(req: &mut Request, line: &str, line_no: usize) {
             Ok(ms) => req.timeout_ms = Some(ms),
             Err(m) => err(format!("`@timeout`: {m}")),
         },
+        "retry" => {
+            req.extra_header_lines.push(line.to_string());
+            match parse_retry(args) {
+                Ok(r) => req.retry = Some(r),
+                Err(m) => err(m),
+            }
+        }
+        "always" => {
+            req.extra_header_lines.push(line.to_string());
+            if args.is_empty() {
+                req.always = true;
+            } else {
+                err("`@always` takes no arguments".into());
+            }
+        }
+        "skip-if-set" => {
+            req.extra_header_lines.push(line.to_string());
+            if args.is_empty() {
+                err("`@skip-if-set` needs a variable name".into());
+            }
+            for name in args.split_whitespace() {
+                if !VAR_NAME.is_match(name) {
+                    err(format!(
+                        "invalid `@skip-if-set` name `{name}`: use uppercase letters, digits and `_`"
+                    ));
+                } else if !req.skip_if_set.iter().any(|n| n == name) {
+                    req.skip_if_set.push(name.to_string());
+                }
+            }
+        }
         "tags" => {
             for tag in args.split_whitespace() {
                 if !TAG.is_match(tag) {
@@ -147,9 +177,13 @@ pub(crate) fn parse_header_line(req: &mut Request, line: &str, line_no: usize) {
 }
 
 pub fn parse_capture(args: &str) -> Result<Capture, String> {
-    let Some((var, source)) = args.split_once('=') else {
+    let (var, source, if_unset) = if let Some((var, source)) = args.split_once("?=") {
+        (var, source, true)
+    } else if let Some((var, source)) = args.split_once('=') {
+        (var, source, false)
+    } else {
         return Err(format!(
-            "`@capture {args}`: expected `NAME=<source>`, e.g. `@capture TOKEN=.data.token`"
+            "`@capture {args}`: expected `NAME=<source>` or `NAME?=<source>`, e.g. `@capture TOKEN=.data.token`"
         ));
     };
     let var = var.trim();
@@ -169,20 +203,53 @@ pub fn parse_capture(args: &str) -> Result<Capture, String> {
         CaptureSource::Header {
             name: name.to_string(),
         }
-    } else if source.starts_with('.') {
-        crate::jq::validate(source).map_err(|e| e.to_string())?;
+    } else if crate::jq::validate(source).is_ok() {
         CaptureSource::Jq {
             expr: source.to_string(),
         }
     } else {
         return Err(format!(
-            "capture source `{source}` must be a jq expression starting with `.`, `header <Name>` or `status`"
+            "capture source `{source}` must be a jq expression, `header <Name>` or `status`"
         ));
     };
     Ok(Capture {
         var: var.to_string(),
         source,
+        if_unset,
     })
+}
+
+/// `@retry 5 every 2s`. `attempts` is the total number of tries, at most 20.
+pub fn parse_retry(args: &str) -> Result<crate::request::Retry, String> {
+    let mut parts = args.split_whitespace();
+    let Some(n) = parts.next() else {
+        return Err(
+            "`@retry` needs `<attempts> every <duration>`, e.g. `@retry 5 every 2s`".into(),
+        );
+    };
+    let Some(word) = parts.next() else {
+        return Err(
+            "`@retry` needs `<attempts> every <duration>`, e.g. `@retry 5 every 2s`".into(),
+        );
+    };
+    let Some(dur) = parts.next() else {
+        return Err(
+            "`@retry` needs `<attempts> every <duration>`, e.g. `@retry 5 every 2s`".into(),
+        );
+    };
+    if parts.next().is_some() || word != "every" {
+        return Err(
+            "`@retry` needs `<attempts> every <duration>`, e.g. `@retry 5 every 2s`".into(),
+        );
+    }
+    let attempts: u32 = n.parse().map_err(|_| {
+        format!("`@retry` attempts `{n}` is not a number; use e.g. `@retry 5 every 2s`")
+    })?;
+    if !(1..=20).contains(&attempts) {
+        return Err("`@retry` allows 1 to 20 attempts".into());
+    }
+    let every_ms = parse_duration(dur)?;
+    Ok(crate::request::Retry { attempts, every_ms })
 }
 
 /// Parses the arguments of `@expect`. `Ok(None)` means a known-but-later kind.

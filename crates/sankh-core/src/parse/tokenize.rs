@@ -2,7 +2,9 @@
 //!
 //! This is not a shell. It reads quotes, backslash escapes, line
 //! continuations, `$'...'` strings and `$VAR` / `${VAR}` / `${VAR:-default}`
-//! references, and rejects everything else a shell would execute (pipes,
+//! references. A default may itself contain `$NAME` and `${NAME}` (and text).
+//! Values are expanded once and never re-read. Everything else a shell would
+//! execute is rejected (pipes,
 //! redirections, command substitution, ...). Globs and `~` stay literal.
 //!
 //! Variables are recorded as segments and expanded later; a word made from a
@@ -15,7 +17,10 @@ pub enum Seg {
     Lit(String),
     Var {
         name: String,
-        default: Option<String>,
+        /// Segments of `${NAME:-...}`. `None` means there is no default.
+        /// A default is expanded only when the name is unset or empty, and
+        /// its variable values are inserted once, never re-read.
+        default: Option<Vec<Seg>>,
         /// Written as `${NAME}`.
         braced: bool,
         span: Span,
@@ -91,32 +96,43 @@ impl Word {
     /// The word in Sankh's value convention: `$VAR` expands at run time and a
     /// literal dollar sign is `\$`.
     pub fn template(&self) -> String {
-        let mut out = String::new();
-        for (i, s) in self.segs.iter().enumerate() {
-            match s {
-                Seg::Lit(t) => out.push_str(&t.replace('$', "\\$")),
-                Seg::Var {
-                    name,
-                    default,
-                    braced,
-                    ..
-                } => {
-                    let word_char_follows = matches!(
-                        self.segs.get(i + 1),
-                        Some(Seg::Lit(t)) if t.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
-                    );
-                    match default {
-                        Some(d) => out.push_str(&format!("${{{name}:-{d}}}")),
-                        None if *braced || word_char_follows => {
-                            out.push_str(&format!("${{{name}}}"))
-                        }
-                        None => out.push_str(&format!("${name}")),
+        template_segs(&self.segs)
+    }
+}
+
+fn template_segs(segs: &[Seg]) -> String {
+    let mut out = String::new();
+    for (i, s) in segs.iter().enumerate() {
+        match s {
+            Seg::Lit(t) => out.push_str(&t.replace('$', "\\$")),
+            Seg::Var {
+                name,
+                default,
+                braced,
+                ..
+            } => {
+                let word_char_follows = matches!(
+                    segs.get(i + 1),
+                    Some(Seg::Lit(t))
+                        if t.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                );
+                match default {
+                    Some(d) => {
+                        out.push_str("${");
+                        out.push_str(name);
+                        out.push_str(":-");
+                        out.push_str(&template_segs(d));
+                        out.push('}');
                     }
+                    None if *braced || word_char_follows => {
+                        out.push_str(&format!("${{{name}}}"));
+                    }
+                    None => out.push_str(&format!("${name}")),
                 }
             }
         }
-        out
     }
+    out
 }
 
 /// Words of the command and the offset where it ends (its final newline, or
@@ -444,15 +460,37 @@ impl Lexer<'_> {
         }
     }
 
+    /// Index of the `}` that closes `${` at `at` (`at` points at `$`).
+    fn matching_close(&self, at: usize) -> Result<usize, Diag> {
+        let mut depth = 1;
+        let mut i = at + 2;
+        while let Some(c) = self.peek_at(i) {
+            if c == '$' && self.peek_at(i + 1) == Some('{') {
+                depth += 1;
+                i += 2;
+                continue;
+            }
+            if c == '}' {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(i);
+                }
+                i += 1;
+                continue;
+            }
+            i += c.len_utf8();
+        }
+        Err(Diag::error("unterminated `${`")
+            .at(Span::new(at, at + 2))
+            .label("no closing `}`"))
+    }
+
     fn braced(&mut self, at: usize) -> Result<(), Diag> {
-        let Some(close) = self.text[at + 2..].find('}') else {
-            return Err(Diag::error("unterminated `${`")
-                .at(Span::new(at, at + 2))
-                .label("no closing `}`"));
-        };
-        let end = at + 2 + close + 1;
+        let close = self.matching_close(at)?;
+        let end = close + 1;
         let span = Span::new(at, end);
-        let inner = &self.text[at + 2..at + 2 + close];
+        let inner_start = at + 2;
+        let inner = &self.text[inner_start..close];
         let name: String = inner
             .chars()
             .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
@@ -461,7 +499,9 @@ impl Lexer<'_> {
             Diag::error(format!("`${{{inner}}}` is not supported"))
                 .at(span)
                 .label(what.to_string())
-                .help("only `$NAME`, `${NAME}` and `${NAME:-default}` are supported")
+                .help(
+                    "only `$NAME`, `${NAME}` and `${NAME:-default}` are supported; a default may contain text and `$NAME` or `${NAME}`",
+                )
         };
         if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) {
             return Err(unsupported(if inner.starts_with('#') {
@@ -473,16 +513,9 @@ impl Lexer<'_> {
         let rest = &inner[name.len()..];
         let default = if rest.is_empty() {
             None
-        } else if let Some(d) = rest.strip_prefix(":-") {
-            if d.contains(['$', '`']) {
-                return Err(unsupported("variables inside a default value"));
-            }
-            if d.contains(['\'', '"', '\\']) {
-                return Err(unsupported(
-                    "quotes inside a default value; write the default without them",
-                ));
-            }
-            Some(d.to_string())
+        } else if rest.starts_with(":-") {
+            let def_start = inner_start + name.len() + 2;
+            Some(self.default_segs(def_start, close)?)
         } else {
             return Err(unsupported("parameter operators"));
         };
@@ -495,6 +528,117 @@ impl Lexer<'_> {
         });
         self.i = end;
         Ok(())
+    }
+
+    /// Parses the text of a `${NAME:-...}` default. Variable references are
+    /// kept as segments. Command substitution, backticks and quotes are rejected
+    /// so a value cannot be re-read as shell syntax.
+    fn default_segs(&self, start: usize, end: usize) -> Result<Vec<Seg>, Diag> {
+        let mut segs = Vec::new();
+        let mut lit = String::new();
+        let mut i = start;
+        while i < end {
+            let c = self.peek_at(i).unwrap();
+            if c == '`' || self.text[i..end].starts_with("$(") {
+                return Err(self.syntax(
+                    i,
+                    if c == '`' { 1 } else { 2 },
+                    if c == '`' {
+                        "command substitution is not supported"
+                    } else {
+                        "command substitution `$(...)` is not supported"
+                    },
+                    "a default may contain text and `$NAME` or `${NAME}`, expanded once",
+                ));
+            }
+            if matches!(c, '\'' | '"' | '\\') {
+                return Err(Diag::error("`${...}` is not supported")
+                    .at(Span::new(i, i + c.len_utf8()))
+                    .label("quotes inside a default value; write the default without them")
+                    .help(
+                        "only `$NAME`, `${NAME}` and `${NAME:-default}` are supported; a default may contain text and `$NAME` or `${NAME}`",
+                    ));
+            }
+            let next = self.peek_at(i + 1);
+            if c == '$' && next.is_some_and(|n| n == '{' || n.is_ascii_alphabetic() || n == '_') {
+                if !lit.is_empty() {
+                    segs.push(Seg::Lit(std::mem::take(&mut lit)));
+                }
+                let (seg, next_i) = self.default_var(i, end)?;
+                segs.push(seg);
+                i = next_i;
+                continue;
+            }
+            lit.push(c);
+            i += c.len_utf8();
+        }
+        if !lit.is_empty() {
+            segs.push(Seg::Lit(lit));
+        }
+        Ok(segs)
+    }
+
+    /// One `$NAME` or `${...}` that must end at or before `limit`.
+    fn default_var(&self, at: usize, limit: usize) -> Result<(Seg, usize), Diag> {
+        let next = self.peek_at(at + 1);
+        if next == Some('{') {
+            let close = self.matching_close(at)?;
+            if close >= limit {
+                return Err(Diag::error("unterminated `${`")
+                    .at(Span::new(at, at + 2))
+                    .label("no closing `}`"));
+            }
+            let inner = &self.text[at + 2..close];
+            let name: String = inner
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) {
+                return Err(Diag::error(format!("`${{{inner}}}` is not supported"))
+                    .at(Span::new(at, close + 1))
+                    .label("not a variable name")
+                    .help(
+                        "only `$NAME`, `${NAME}` and `${NAME:-default}` are supported; a default may contain text and `$NAME` or `${NAME}`",
+                    ));
+            }
+            let rest = &inner[name.len()..];
+            let default = if rest.is_empty() {
+                None
+            } else if rest.starts_with(":-") {
+                let def_start = at + 2 + name.len() + 2;
+                Some(self.default_segs(def_start, close)?)
+            } else {
+                return Err(Diag::error(format!("`${{{inner}}}` is not supported"))
+                    .at(Span::new(at, close + 1))
+                    .label("parameter operators")
+                    .help(
+                        "only `$NAME`, `${NAME}` and `${NAME:-default}` are supported; a default may contain text and `$NAME` or `${NAME}`",
+                    ));
+            };
+            return Ok((
+                Seg::Var {
+                    name,
+                    default,
+                    braced: true,
+                    span: Span::new(at, close + 1),
+                },
+                close + 1,
+            ));
+        }
+        let name: String = self.text[at + 1..limit]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        let end = at + 1 + name.len();
+        Ok((
+            Seg::Var {
+                name,
+                default: None,
+                braced: false,
+                span: Span::new(at, end),
+            },
+            end,
+        ))
     }
 
     /// `$'...'`: backslash escapes as in bash, no expansion.
@@ -613,6 +757,10 @@ mod tests {
             (r#"'a b' "c d""#, &["a b", "c d"]),
             (r#"'$X' "$X" $X"#, &["\\$X", "$X", "$X"]),
             (r#""${X}y" ${X:-d e}"#, &["${X}y", "${X:-d e}"]),
+            (
+                r#""${A:-$B}" ${A:-prefix-$B} ${A:-${B}}"#,
+                &["${A:-$B}", "${A:-prefix-$B}", "${A:-${B}}"],
+            ),
             (r#"a\ b \$X \"q\""#, &["a b", "\\$X", "\"q\""]),
             (r#""a\"b\\c\$d\e""#, &["a\"b\\c\\$d\\e"]),
             ("a \\\n  b", &["a", "b"]),
@@ -678,7 +826,19 @@ mod tests {
         assert!(err("curl $1").message.contains("`$1`"));
         assert!(err("curl ${X#a}").message.contains("not supported"));
         assert!(err("curl ${#X}").message.contains("not supported"));
-        assert!(err("curl ${X:-$Y}").message.contains("not supported"));
+        assert!(err("curl ${X:-$(id)}").label.unwrap().contains("$(...)"));
+        assert!(
+            err("curl ${X:-`id`}")
+                .label
+                .unwrap()
+                .contains("command substitution")
+        );
+        assert!(
+            err("curl \"${X:-\\\"y\\\"}\"")
+                .label
+                .unwrap()
+                .contains("quotes")
+        );
     }
 
     #[test]

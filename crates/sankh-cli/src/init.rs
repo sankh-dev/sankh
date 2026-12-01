@@ -6,7 +6,7 @@ use std::path::Path;
 const FILES: &[(&str, &str)] = &[
     (
         "sankh.toml",
-        "# Sankh collection settings (all optional)\nformat = 1\ndefault_env = \"dev\"\n# timeout = 30\n",
+        "# Sankh collection settings (all optional)\nformat = 1\ndefault_env = \"dev\"\n# timeout = 30\n# unmask = [\"META_KEY_ID\"]\n# [env.prd]\n# read_only = true\n",
     ),
     ("environments/dev.env", "BASE_URL=http://localhost:8080\n"),
     (

@@ -85,9 +85,12 @@ pub struct RunArgs {
     /// Only requests with any of these tags.
     #[serde(default)]
     pub tags: Vec<String>,
-    /// Stop at the first failing request.
+    /// Stop at the first failing request. Requests marked `@always` still run.
     #[serde(default)]
     pub bail: bool,
+    /// Send writes even when the environment is `read_only` in sankh.toml.
+    #[serde(default)]
+    pub allow_writes: bool,
 }
 
 impl SankhMcp {
@@ -219,7 +222,9 @@ impl SankhMcp {
         let content =
             std::fs::read_to_string(&abs).map_err(|e| format!("cannot read {}: {e}", args.path))?;
         let content = match Env::load(&c, None) {
-            Ok(env) => Redactor::from_vars(&env.resolved()).redact(&content),
+            Ok(env) => {
+                Redactor::from_vars_unmasked(&env.resolved(), &c.config.unmask).redact(&content)
+            }
             Err(_) => content,
         };
         let req = c.parse_file(&abs, &content);
@@ -243,7 +248,7 @@ impl SankhMcp {
             .into_iter()
             .map(|name| match Env::load(&c, Some(&name)) {
                 Ok(e) => {
-                    let r = Redactor::from_vars(&e.file_vars);
+                    let r = Redactor::from_vars_unmasked(&e.file_vars, &c.config.unmask);
                     let vars: Vec<Value> = e
                         .file_vars
                         .iter()
@@ -323,16 +328,14 @@ fn run_blocking(c: &Collection, args: RunArgs) -> Result<CallToolResult, String>
         ]));
     }
 
-    let mut ctx = RunContext::new(env, RunOptions::for_collection(c));
-    let mut results = Vec::new();
-    for file in &files {
-        let mut result = runner::run_request(c, file, &mut ctx);
-        let failed = result.outcome != Outcome::Passed;
-        shrink(&mut result);
-        results.push(result);
-        if failed && args.bail {
-            break;
-        }
+    let mut options = RunOptions::for_collection(c);
+    options.read_only = c.config.is_read_only(used_env.as_deref());
+    options.allow_writes = args.allow_writes;
+    options.env_name = used_env.clone();
+    let mut ctx = RunContext::new(env, options);
+    let mut results = runner::run_all(c, &files, &mut ctx, args.bail);
+    for result in &mut results {
+        shrink(result);
     }
 
     let summary = Summary::of(&results);
@@ -359,7 +362,12 @@ fn summary_text(name: &str, env: Option<&str>, s: &Summary, results: &[RequestRe
         s.total,
         s.duration_ms
     );
-    for r in results.iter().filter(|r| r.outcome != Outcome::Passed) {
+    for r in results.iter().filter(|r| {
+        matches!(
+            r.outcome,
+            Outcome::Failed | Outcome::Error | Outcome::Cancelled
+        )
+    }) {
         let details = report::failure_details(r);
         out.push_str(&format!(
             "\n- {} ({}): {}",

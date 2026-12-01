@@ -179,16 +179,27 @@ pub enum CaptureSource {
 pub struct Capture {
     pub var: String,
     pub source: CaptureSource,
+    /// `?=` : write the value only when the variable is unset or empty.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub if_unset: bool,
 }
 
 impl std::fmt::Display for Capture {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let op = if self.if_unset { "?=" } else { "=" };
         match &self.source {
-            CaptureSource::Jq { expr } => write!(f, "{}={expr}", self.var),
-            CaptureSource::Header { name } => write!(f, "{}=header {name}", self.var),
-            CaptureSource::Status => write!(f, "{}=status", self.var),
+            CaptureSource::Jq { expr } => write!(f, "{}{op}{expr}", self.var),
+            CaptureSource::Header { name } => write!(f, "{}{op}header {name}", self.var),
+            CaptureSource::Status => write!(f, "{}{op}status", self.var),
         }
     }
+}
+
+/// `@retry <attempts> every <duration>`. `attempts` includes the first try.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Retry {
+    pub attempts: u32,
+    pub every_ms: u64,
 }
 
 /// A curl invocation broken into the parts the form view edits.
@@ -259,6 +270,15 @@ pub struct Request {
     /// Per-request limit from `@timeout`, overriding the collection default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    /// Repeat until the assertions pass (`@retry N every <duration>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<Retry>,
+    /// Skip this request when every named variable is already set (`@skip-if-set`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skip_if_set: Vec<String>,
+    /// Run even after `--bail`, so a cleanup step still happens (`@always`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub always: bool,
     pub expects: Vec<Expect>,
     pub captures: Vec<Capture>,
     pub mode: Mode,

@@ -71,10 +71,35 @@ pub struct Config {
     /// Use `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` (default true).
     #[serde(default)]
     pub env_proxy: Option<bool>,
+    /// Variable names that contain a secret marker but should be shown as written.
+    /// `META_KEY_ID` is otherwise masked because it contains `KEY`.
+    #[serde(default)]
+    pub unmask: Vec<String>,
+    /// Per-environment settings, written as `[env.prd]`.
+    #[serde(default)]
+    pub env: BTreeMap<String, EnvSettings>,
     /// Explicit ordering: folder path relative to the root (`""` for the root)
     /// mapped to entry names in the desired order. Unlisted entries follow.
     #[serde(default)]
     pub order: BTreeMap<String, Vec<String>>,
+}
+
+/// Settings for one environment, under `[env.<name>]` in `sankh.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvSettings {
+    /// Refuse every method other than GET or HEAD unless the run passes
+    /// `--allow-writes`.
+    #[serde(default)]
+    pub read_only: bool,
+}
+
+impl Config {
+    /// Whether `name` (the selected environment) refuses writes.
+    pub fn is_read_only(&self, name: Option<&str>) -> bool {
+        name.and_then(|n| self.env.get(n))
+            .is_some_and(|e| e.read_only)
+    }
 }
 
 /// A byte count written as a number or with a `KB`, `MB` or `GB` suffix.

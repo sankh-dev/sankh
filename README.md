@@ -37,7 +37,7 @@ sh pets/02-create.sh
 
 ```bash
 curl -fsSL https://sankh.dev/install.sh | sh                 # latest
-curl -fsSL https://sankh.dev/install.sh | SANKH_VERSION=0.12.0 sh
+curl -fsSL https://sankh.dev/install.sh | SANKH_VERSION=0.13.0 sh
 ```
 
 Or build from source (needs Rust and Node 22):
@@ -83,21 +83,23 @@ sankh run examples/petstore
 
 ```
 sankh run [PATH] [--env NAME] [--folder F]... [--tag T]... [--all]
-          [--check] [--report junit|json] [--report-file PATH|-] [--bail] [-v]
+          [--check] [--allow-writes] [--report junit|json] [--report-file PATH|-] [--bail] [-v]
 ```
 
 - `PATH` is a request file or folder (default `.`). Folders run in order:
   numeric prefix (`01-`), then name; override with `[order]` in `sankh.toml`.
-- `--folder` and `--tag` are repeatable; a request matches if it is in **any**
-  listed folder and has **any** listed tag.
+- Repeated `--tag` is OR. Repeated `--folder` is OR. Using both is AND: a
+  request matches if it is in **any** listed folder and has **any** listed tag.
 - Before sending anything, every selected file is parsed and its variables and
   `@file` paths are checked. If any file has an error, all of them are
   reported, compiler style, and nothing is sent. `--check` stops there.
+- `--allow-writes` sends POST, PUT, PATCH and DELETE in an environment marked
+  `read_only` in `sankh.toml`. Without it those methods are refused.
 - `--report-file -` writes the report to stdout and human output to stderr.
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | All requests passed |
+| 0 | All requests passed, or were skipped |
 | 1 | An `@expect` or `@capture` failed |
 | 2 | A file could not be read or built: unsupported flag, shell syntax, undefined variable, missing `@file`, bad URL; or a usage error |
 | 3 | A request could not be sent: DNS, connection, TLS, timeout |
@@ -239,14 +241,18 @@ my-api/
 
 Environment layers, lowest to highest priority: `environments/<name>.env`,
 `.env.local`, the process environment, then values captured earlier in the run.
+A capture runs even when an assertion failed, so cleanup still has the id.
+`@capture NAME?=source` writes only when the name is unset or empty.
+A later request whose variable was never captured is skipped and not sent.
 
 The full format, including every annotation, is in [docs/format.md](docs/format.md).
 
 ## Secrets and safety
 
 - Values of variables whose names contain `TOKEN`, `SECRET`, `KEY`,
-  `PASSWORD`, `AUTH` or `COOKIE` are replaced with `***` in all output,
-  reports and UI responses, including captured values. The request echo also
+  `PASSWORD`, `PASSWD`, `AUTH` or `COOKIE` are replaced with `***` in all output,
+  reports and UI responses, including captured values. `unmask` in `sankh.toml`
+  lists names that stay visible. The request echo also
   masks `Authorization`, `Proxy-Authorization` and `Cookie` headers.
 - Keep secrets in `.env.local` (gitignored) or CI secrets, never in
   `environments/*.env`.
@@ -261,7 +267,8 @@ The full format, including every annotation, is in [docs/format.md](docs/format.
 Sankh never modifies a request file, and never executes it. It reads the
 annotations, splits the curl command with POSIX quoting rules, expands
 `$VAR`, `${VAR}` and `${VAR:-default}` from the environment (an undefined
-variable is an error), and sends the request with its own HTTP client
+variable is an error; a default may contain `$NAME`, as in `${ID:-$OTHER}`,
+expanded once), and sends the request with its own HTTP client
 (rustls; system certificates). Pipes, redirections, `$(...)`, `&&` and other
 shell syntax are errors, as is any curl flag it does not support. The full
 list is in [curl flags](https://sankh.dev/docs/curl-flags).

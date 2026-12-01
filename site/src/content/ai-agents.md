@@ -14,7 +14,7 @@ sankh run my-api --env dev --report json --report-file -
 ```
 
 `--report-file -` puts the JSON report on stdout and human output on stderr.
-Exit codes are `0` passed, `1` an `@expect` or `@capture` failed, `2` a file
+Exit codes are `0` passed or skipped, `1` an `@expect` or `@capture` failed, `2` a file
 has an error (nothing was sent), `3` a request could not be sent. `sankh run
 --check` validates files without sending anything, which suits an agent that
 just wrote one.
@@ -59,7 +59,9 @@ those folders. It talks over stdin and stdout and opens no network port.
 | `run` | Runs a request, folder or whole collection and returns the JSON report |
 
 `run` takes `collection`, and optionally `path` (a file or folder inside the
-collection), `env`, `folders`, `tags` and `bail`. Each call starts with fresh
+collection), `env`, `folders`, `tags`, `bail` and `allow_writes`. Repeated
+tags are OR; a folder filter and a tag filter together are AND. Each call
+starts with fresh
 captures; requests in one call chain as they do in `sankh run`. Response
 bodies are truncated to keep results small.
 

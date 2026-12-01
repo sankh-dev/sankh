@@ -1,6 +1,7 @@
 //! Secret masking for everything Sankh prints, reports or sends to the UI.
 
 use crate::env::Vars;
+use std::collections::BTreeSet;
 
 pub const MASK: &str = "***";
 const SECRET_MARKERS: &[&str] = &[
@@ -17,17 +18,32 @@ pub fn is_secret_name(name: &str) -> bool {
 #[derive(Debug, Clone, Default)]
 pub struct Redactor {
     secrets: Vec<String>,
+    /// Names that contain a secret marker but must be shown (`unmask` in sankh.toml).
+    unmask: BTreeSet<String>,
 }
 
 impl Redactor {
     pub fn from_vars(vars: &Vars) -> Redactor {
-        let mut r = Redactor::default();
+        Self::from_vars_unmasked(vars, &[])
+    }
+
+    pub fn from_vars_unmasked(vars: &Vars, unmask: &[String]) -> Redactor {
+        let unmask: BTreeSet<String> = unmask.iter().cloned().collect();
+        let mut r = Redactor {
+            unmask,
+            ..Redactor::default()
+        };
         for (k, v) in vars {
-            if is_secret_name(k) {
+            if r.masks(k) {
                 r.add(v);
             }
         }
         r
+    }
+
+    /// Whether a variable's value should be hidden. Names in `unmask` are shown.
+    pub fn masks(&self, name: &str) -> bool {
+        is_secret_name(name) && !self.unmask.contains(name)
     }
 
     pub fn add(&mut self, value: &str) {
@@ -48,8 +64,12 @@ impl Redactor {
         out
     }
 
-    /// Masks a variable for display: secret-named variables are always fully masked.
+    /// Masks a variable for display: secret-named variables are always fully masked,
+    /// except names listed in `unmask`.
     pub fn display_var(&self, name: &str, value: &str) -> String {
+        if self.unmask.contains(name) {
+            return value.to_string();
+        }
         if is_secret_name(name) && !value.is_empty() {
             MASK.to_string()
         } else {
@@ -76,5 +96,21 @@ mod tests {
         );
         assert_eq!(r.display_var("SHORT_KEY", "ab"), "***");
         assert_eq!(r.display_var("BASE_URL", "http://x"), "http://x");
+    }
+
+    #[test]
+    fn unmask_keeps_a_named_value() {
+        let vars = Vars::from([
+            ("META_KEY_ID".to_string(), "key-1234".to_string()),
+            ("API_TOKEN".to_string(), "abc123xyz".to_string()),
+        ]);
+        let r = Redactor::from_vars_unmasked(&vars, &["META_KEY_ID".into()]);
+        assert_eq!(r.display_var("META_KEY_ID", "key-1234"), "key-1234");
+        assert_eq!(
+            r.redact("id key-1234 token abc123xyz"),
+            "id key-1234 token ***"
+        );
+        assert!(!r.masks("META_KEY_ID"));
+        assert!(r.masks("API_TOKEN"));
     }
 }

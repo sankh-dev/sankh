@@ -27,6 +27,7 @@
 			<span class="pill ok">{run.summary.passed} passed</span>
 			{#if run.summary.failed}<span class="pill bad">{run.summary.failed} failed</span>{/if}
 			{#if run.summary.errors}<span class="pill bad">{run.summary.errors} errors</span>{/if}
+			{#if run.summary.skipped}<span class="pill warn">{run.summary.skipped} skipped</span>{/if}
 			{#if run.summary.cancelled || run.skipped.length}
 				<span class="pill warn">stopped{run.skipped.length ? `, ${run.skipped.length} skipped` : ''}</span>
 			{/if}
@@ -53,6 +54,8 @@
 					<span class="mark {r?.outcome ?? (active ? 'running' : 'pending')}">
 						{#if r?.outcome === 'cancelled'}
 							<Icon name="stop" size={9} />
+						{:else if r?.outcome === 'skipped'}
+							<span class="pip"></span>
 						{:else if r}
 							<Icon name={r.outcome === 'passed' ? 'check' : 'x'} size={12} />
 						{:else if active}
@@ -64,6 +67,7 @@
 					<span class="name">{r?.name ?? path}</span>
 					{#if r?.response}<span class="muted mono">{r.response.status}</span>{/if}
 					{#if r?.outcome === 'cancelled'}<span class="cancelled">stopped</span>{/if}
+					{#if r?.outcome === 'skipped'}<span class="skipped">skipped</span>{/if}
 					{#if skipped}
 						<span class="muted">{run.blocked ? 'not sent' : 'skipped'}</span>
 					{:else if !r && run.summary}
@@ -123,7 +127,8 @@
 		border-color: var(--fail);
 		background: var(--fail-bg);
 	}
-	.cancelled {
+	.cancelled,
+	.skipped {
 		color: var(--warn);
 		font-size: 11px;
 	}

@@ -65,7 +65,7 @@ pub fn check_json(
         Some(v) => format!("json {expr} {} {v}", op.symbol()),
         None => format!("json {expr} {}", op.symbol()),
     };
-    let outputs = match jq::run(expr, body) {
+    let outputs = match jq::run(expr, body, lookup) {
         Ok(o) => o,
         Err(e) => return AssertionResult::fail(label, e.to_string()),
     };

@@ -656,7 +656,7 @@ pub async fn env_vars(
         env.captures = caps.clone();
     }
     let (referenced, captured) = collection_vars(&c);
-    let redactor = Redactor::from_vars(&env.file_vars);
+    let redactor = Redactor::from_vars_unmasked(&env.file_vars, &c.config.unmask);
     let entry = |k: &String, v: &String, source: &str| {
         let unset = env.status(k, &captured) == env::VarStatus::Unset;
         json!({ "name": k, "value": redactor.display_var(k, v), "source": source, "unset": unset })
@@ -971,6 +971,8 @@ pub async fn start_run(
         options.cancel = handle.cancel.clone();
         options.reveal_secrets = true;
         options.policy = state2.target_policy.clone();
+        options.read_only = collection.config.is_read_only(env_name.as_deref());
+        options.env_name = env_name.clone();
         let mut ctx = RunContext::new(env, options);
         let mut results = Vec::new();
         for file in &files {

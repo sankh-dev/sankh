@@ -25,7 +25,8 @@ with real secrets.
   `PASSWORD`, `PASSWD`, `AUTH` or `COOKIE` (and are at least 4 characters
   long) are replaced with `***` in `sankh run`
   output, JUnit and JSON reports, and `sankh mcp` results, including captured
-  values. The request as sent is shown with `Authorization`,
+  values. `unmask` in `sankh.toml` lists names that stay visible, for example
+  `unmask = ["META_KEY_ID"]`. The request as sent is shown with `Authorization`,
   `Proxy-Authorization` and `Cookie` headers masked too.
 - The web UI and the desktop app show real values in run results, so you can
   inspect a token you just captured. Environment editors still hide secret

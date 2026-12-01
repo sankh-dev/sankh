@@ -1,5 +1,11 @@
 # Sankh
 
+> Version: 0.13.0. Run `sankh --version` before following this file. A binary
+> older than 0.13.0 does not have `${NAME:-$OTHER}`, `@capture NAME?=`,
+> `@skip-if-set`, `@always`, `@retry`, `read_only`, or `unmask`. 0.9.1 also
+> lacks `sankh run --check`, `max_body`, and the rule that an undefined
+> variable is an error and is not sent.
+
 > Sankh is a lightweight API request manager. A collection is a plain folder of
 > `.sh` files, each holding one `curl` command with comment annotations for
 > assertions and chaining. One binary runs them in CI (`sankh run`), serves a
@@ -20,13 +26,14 @@ Full format reference: https://sankh.dev/docs/format
   `.env.local` (gitignored) or the process environment.
 - Variables whose names contain TOKEN, SECRET, KEY, PASSWORD, PASSWD, AUTH or
   COOKIE are shown as `***` in all output. That is expected, not a bug.
+  `unmask = ["META_KEY_ID"]` in `sankh.toml` keeps the listed names visible.
 - Prefer the machine-readable commands below over parsing human output.
 
 ## Collection layout
 
 ```
 my-api/
-  sankh.toml            # optional: name, default_env, timeout, max_body, env_proxy, [order]
+  sankh.toml            # optional: name, default_env, timeout, max_body, env_proxy, unmask, [env.name] read_only, [order]
   .env.example          # documents required variables, no values
   .env.local            # gitignored local values and secrets
   environments/
@@ -62,8 +69,11 @@ curl -sS -X POST "$BASE_URL/users" \
 - Only supported curl flags are allowed; others are errors that name the flag
   (no `-o`, `-w`, `-D`: use `@expect` and `@capture`). List:
   https://sankh.dev/docs/curl-flags
-- Variables: `$VAR`, `${VAR}`, `${VAR:-default}`. Undefined is an error.
-  Values are never split or re-read.
+- Variables: `$VAR`, `${VAR}`, `${VAR:-default}`. A default may mix text with
+  `$NAME` and `${NAME}` (`${ID:-$OTHER}`, `${ID:-prefix-$OTHER}`), expanded
+  once and never re-read. `$(...)` and backticks are errors. Undefined is an
+  error, except a fallback that `--check` can prove will not run because the
+  name is set or an earlier file captures it.
 - Plain `-d` sends `application/x-www-form-urlencoded`, as curl does. For JSON
   use `--json '{...}'` or add `-H 'Content-Type: application/json'`.
 - `@file` arguments are relative to the collection root and cannot leave it.
@@ -77,22 +87,30 @@ curl -sS -X POST "$BASE_URL/users" \
 | `@description <text>` | Notes, no effect; repeat the line for multi-line notes |
 | `@tags <tag>...` | Labels for `--tag` (lowercase, digits, `-`, `_`) |
 | `@timeout <duration>` | Per-request limit (`500ms`, `10s`, `2m`); overrides `timeout` in `sankh.toml` |
+| `@always` | Run even after `--bail`; skipped if a variable it needs was never captured |
+| `@skip-if-set NAME` | Skip (do not send) when `NAME` is already non-empty |
+| `@retry N every <duration>` | Repeat until assertions pass, at most 20 attempts including the first |
 | `@expect status <codes>` | `200`, `2xx`, or `200\|201\|204`. Default: any 2xx |
 | `@expect json <jq> <op> <value>` | Ops: `==` `!=` `>` `>=` `<` `<=` `contains` `matches "<regex>"` |
 | `@expect json <jq> exists` | Non-null result |
-| `@capture NAME=<source>` | Source: jq expression (`.id`), `header <Name>`, or `status` |
+| `@capture NAME=<source>` | jq expression, `header <Name>`, or `status`. `NAME?=` sets only if unset or empty |
 
 - Values are JSON literals: `"text"`, `42`, `true`, `null`, arrays, objects.
   Bare words are an error.
-- jq expressions may contain pipes: `@expect json .items | length > 0`.
+- jq expressions may contain pipes and need not start with `.`:
+  `@expect json .items | length > 0`, `@capture ID=map(select(.id == $TAG)) | .[0].id`.
+  `$NAME` inside jq is that variable as a string.
 - Strings may embed variables: `@expect json .owner == "$USER_ID"`.
-- Captures run only if all assertions pass, live for the current run only, and
-  are available to later requests as `$NAME`.
+- Captures run even when an assertion failed, live for the current run only,
+  and are available to later requests as `$NAME`. A later request whose
+  variable was never captured is skipped and not sent. Skipped is not a failure.
 
 ## Environments
 
 Lowest to highest priority: `environments/<name>.env`, `.env.local`, the
 process environment, then values captured earlier in the run.
+`[env.prd] read_only = true` allows only GET and HEAD unless the run passes
+`--allow-writes`.
 
 ## Machine-readable commands
 
@@ -101,10 +119,11 @@ sankh list PATH --json                                  # request tree as JSON
 sankh workspace list --json                             # saved collections
 sankh run PATH --check --env dev                        # validate files, send nothing
 sankh run PATH --env dev --report json --report-file -  # JSON report on stdout, human output on stderr
-sankh run PATH --tag smoke --folder users --bail        # filters; --bail stops at first failure
+sankh run PATH --tag smoke --folder users --bail        # --tag is OR, --folder is OR, both together are AND
+sankh run PATH --env prd --allow-writes                 # prd is read_only unless this flag is set
 ```
 
-Exit codes for `sankh run`: 0 all passed; 1 an `@expect` or `@capture`
+Exit codes for `sankh run`: 0 all passed or skipped; 1 an `@expect` or `@capture`
 failed; 2 a file has an error (unsupported flag, shell syntax, undefined
 variable, missing file) or a usage error, and nothing was sent; 3 a request
 could not be sent (DNS, connection, TLS, timeout).
@@ -114,7 +133,7 @@ JSON report shape:
 ```json
 {
   "collection": "petstore",
-  "summary": { "total": 2, "passed": 1, "failed": 1, "errors": 0, "duration_ms": 41.2 },
+  "summary": { "total": 2, "passed": 1, "failed": 1, "errors": 0, "skipped": 0, "duration_ms": 41.2 },
   "results": [
     {
       "path": "pets/02-create.sh", "name": "Create pet", "outcome": "failed", "error_kind": "assertion",
@@ -144,7 +163,7 @@ Tools:
 - `list_requests(collection, tags?)`: request tree.
 - `show_request(collection, path)`: file text and parsed annotations.
 - `list_environments(collection)`: environment names, default, variables (secrets masked).
-- `run(collection, path?, env?, folders?, tags?, bail?)`: checks the selected files, then runs them and returns the JSON report. If a file has an error, nothing is sent and the errors are returned.
+- `run(collection, path?, env?, folders?, tags?, bail?, allow_writes?)`: checks the selected files, then runs them and returns the JSON report. If a file has an error, nothing is sent and the errors are returned. Repeated tags are OR; folders and tags together are AND.
 
 ## Docs
 

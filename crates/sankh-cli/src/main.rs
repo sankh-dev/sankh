@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use sankh_core::collection::{Collection, Node};
 use sankh_core::redact::Redactor;
-use sankh_core::report::{self, Summary};
+use sankh_core::report::{self};
 use sankh_core::request::Severity;
 use sankh_core::select::{self, Filters};
 use sankh_core::{Env, RunContext, RunOptions, diag, runner};
@@ -53,6 +53,13 @@ enum Command {
     /// Convert a collection from another API client into a Sankh folder
     #[command(subcommand)]
     Import(import::Source),
+    /// Removed in 0.11. Request files are not executed, so there is nothing to trust.
+    #[command(hide = true)]
+    Trust {
+        /// Ignored. The command only exists to explain the removal.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        _rest: Vec<String>,
+    },
     /// Serve collections to AI agents over MCP (stdio); read and run only
     Mcp {
         /// Collection folders to expose; without any, the saved workspace
@@ -87,9 +94,15 @@ struct RunArgs {
     /// Report destination (`-` for stdout); defaults to sankh-report.<ext>
     #[arg(long, requires = "report")]
     report_file: Option<PathBuf>,
-    /// Stop at the first failure
+    /// Stop at the first failure. Requests marked `@always` still run.
     #[arg(long)]
     bail: bool,
+    /// Send writes to an environment marked `read_only` in sankh.toml
+    #[arg(long)]
+    allow_writes: bool,
+    /// Removed in 0.11. Request files are not executed.
+    #[arg(long, hide = true)]
+    trust: bool,
     /// Print response bodies for every request, not only failures
     #[arg(short, long)]
     verbose: bool,
@@ -134,6 +147,7 @@ fn main() -> ExitCode {
         Command::Init { path } => init::run(&path).map(|_| ExitCode::SUCCESS),
         Command::Serve(args) => cmd_serve(args),
         Command::Import(source) => import::run(source).map(|_| ExitCode::SUCCESS),
+        Command::Trust { .. } => trust_removed(),
         Command::Workspace(action) => workspace::run(action).map(|_| ExitCode::SUCCESS),
         Command::Mcp { paths } => cmd_mcp(paths),
     };
@@ -146,7 +160,16 @@ fn main() -> ExitCode {
     }
 }
 
+fn trust_removed() -> Result<ExitCode> {
+    bail!(
+        "--trust and `sankh trust` were removed in 0.11; request files are not executed, so there is nothing to trust"
+    )
+}
+
 fn cmd_run(args: RunArgs) -> Result<ExitCode> {
+    if args.trust {
+        return trust_removed();
+    }
     let roots = Collection::roots_for(&args.path)?;
     if roots.len() > 1 {
         let mut lines = Vec::new();
@@ -176,7 +199,7 @@ fn cmd_run(args: RunArgs) -> Result<ExitCode> {
     }
 
     let checks = runner::check(&collection, &files, &env);
-    let redactor = Redactor::from_vars(&env.resolved());
+    let redactor = Redactor::from_vars_unmasked(&env.resolved(), &collection.config.unmask);
     let mut errors = 0;
     let mut bad_files = 0;
     for c in &checks {
@@ -225,19 +248,20 @@ fn cmd_run(args: RunArgs) -> Result<ExitCode> {
         files.len(),
     );
 
-    let mut ctx = RunContext::new(env, RunOptions::for_collection(&collection));
-    let mut results = Vec::new();
-    for file in &files {
-        let result = runner::run_request(&collection, file, &mut ctx);
-        out.result(&result);
-        let failed = result.outcome != sankh_core::Outcome::Passed;
-        results.push(result);
-        if failed && args.bail {
-            break;
-        }
+    let env_name = args
+        .env
+        .as_deref()
+        .or(collection.config.default_env.as_deref());
+    let mut options = RunOptions::for_collection(&collection);
+    options.read_only = collection.config.is_read_only(env_name);
+    options.allow_writes = args.allow_writes;
+    options.env_name = env_name.map(str::to_string);
+    let mut ctx = RunContext::new(env, options);
+    let results = runner::run_all(&collection, &files, &mut ctx, args.bail);
+    for result in &results {
+        out.result(result);
     }
-    let summary = Summary::of(&results);
-    out.summary(&summary);
+    out.summary(&results);
 
     if let Some(format) = args.report {
         let (text, ext) = match format {

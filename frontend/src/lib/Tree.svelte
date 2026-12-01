@@ -150,7 +150,8 @@
 		background: var(--fail);
 		box-shadow: 0 0 0 3px var(--fail-bg);
 	}
-	.dot.cancelled {
+	.dot.cancelled,
+	.dot.skipped {
 		background: var(--muted);
 	}
 	.dot.running {

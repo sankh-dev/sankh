@@ -43,8 +43,9 @@ curl -sS -X POST "$BASE_URL/users" \
   not support (`-o`, `-w`, `-D`, `--tlsv1.2`, ...); use `@expect` and
   `@capture` instead of `-w` or `| jq`. Supported flags:
   https://sankh.dev/docs/curl-flags
-- Use `$VAR`, `${VAR}` or `${VAR:-default}` for every host, id and secret. An
-  undefined variable is an error. Values are never split or re-read.
+- Use `$VAR`, `${VAR}` or `${VAR:-default}` for every host, id and secret. A
+  default may contain `$NAME` and `${NAME}` (`${ID:-$OTHER}`), expanded once.
+  An undefined variable is an error. Values are never split or re-read.
 - File arguments (`-d @body.json`, `-F file=@logo.png`) are relative to the
   collection root and cannot leave it.
 - For JSON bodies use `--json '{...}'`, or `-d` with
@@ -55,9 +56,17 @@ curl -sS -X POST "$BASE_URL/users" \
 - `@expect json <jq> <op> <value>`: ops `==` `!=` `>` `>=` `<` `<=`
   `contains` `matches "<regex>"`, or `<jq> exists`. The value must be a JSON
   literal (`"text"`, `42`, `true`, `null`); bare words are an error.
-- `@capture NAME=<source>`: a jq expression (`.id`), `header <Name>`, or
-  `status`. `NAME` is `[A-Z_][A-Z0-9_]*`. Later requests in the same run use it
-  as `$NAME`. Captures only run when every assertion passed.
+- `@capture NAME=<source>`: a jq expression (it need not start with `.`),
+  `header <Name>`, or `status`. `NAME?=` writes only when the name is unset or
+  empty. `NAME` is `[A-Z_][A-Z0-9_]*`. `$NAME` inside the expression is that
+  variable as a string. Later requests in the same run use it as `$NAME`.
+  Captures run even when an assertion failed. A later request whose variable
+  was never captured is skipped and not sent.
+- `@skip-if-set NAME` skips the request when `NAME` already has a value.
+- `@always` runs after `--bail`, for cleanup. It is still skipped when a
+  variable it needs was never captured.
+- `@retry N every <duration>` repeats until the assertions pass (at most 20
+  attempts, including the first). Prefer it on GET.
 
 Full reference: `docs/format.md` in the Sankh repo or https://sankh.dev/docs/format.
 
@@ -68,7 +77,10 @@ Full reference: `docs/format.md` in the Sankh repo or https://sankh.dev/docs/for
 - Non-secret values (`BASE_URL`) go in `environments/<name>.env`. Secrets go in
   `.env.local` (gitignored); list their names in `.env.example`.
 - Names containing TOKEN, SECRET, KEY, PASSWORD, PASSWD, AUTH or COOKIE are
-  masked as `***` in all output.
+  masked as `***` in all output. `unmask` in `sankh.toml` lists names that
+  stay visible.
+- `[env.<name>] read_only = true` allows only GET and HEAD.
+  `sankh run --allow-writes` overrides it.
 
 ## Running and reading results
 
@@ -76,16 +88,17 @@ Full reference: `docs/format.md` in the Sankh repo or https://sankh.dev/docs/for
 sankh list <root> --json
 sankh run <root> --env dev --report json --report-file -       # whole collection
 sankh run <root>/users/02-create.sh --env dev --report json --report-file -
-sankh run <root> --tag smoke --folder users --bail
+sankh run <root> --tag smoke --folder users --bail             # tags OR, folders OR, both AND
 ```
 
 With `--report-file -` the JSON report is on stdout and human output on stderr.
-Exit codes: 0 passed; 1 an `@expect` or `@capture` failed; 2 a file could not
+Exit codes: 0 passed or skipped; 1 an `@expect` or `@capture` failed; 2 a file could not
 be read or built (unsupported flag, shell syntax, undefined variable, missing
 file), or a usage error, and nothing was sent; 3 a request could not be sent
 (DNS, connection, TLS, timeout).
 
-In the report, each result has `outcome` (`passed`, `failed`, `error`),
+In the report, each result has `outcome` (`passed`, `failed`, `error`,
+`cancelled`, `skipped`),
 `error_kind` (`assertion`, `parse`, `config`, `transport`), `assertions[]` with
 `label`, `passed`, `message`, the `request` as sent (method, url, headers),
 the `response` (status, headers, body, redirects), `captures`, `error`,

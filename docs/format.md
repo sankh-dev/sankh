@@ -40,6 +40,10 @@ default_env = "dev"        # environment used when --env is not given
 timeout = 30               # per-request limit in seconds (curl --max-time); default 30
 max_body = "10MB"          # largest response body kept; bytes or "512KB", "10MB", "1GB"
 env_proxy = true           # honor HTTP_PROXY, HTTPS_PROXY and NO_PROXY
+unmask = ["META_KEY_ID"]   # names shown in full; others matching secret markers are ***
+
+[env.prd]
+read_only = true           # this environment may only send GET and HEAD; --allow-writes overrides it
 
 [order]                    # explicit ordering per folder ("" is the root)
 "" = ["auth", "users"]
@@ -163,16 +167,42 @@ explicit expectation for tests that expect errors, e.g. `@expect status 404`.
 
 | Source | Meaning |
 | --- | --- |
-| `<jq expression>` (starts with `.`) | Evaluated against the JSON body |
+| `<jq expression>` | Evaluated against the JSON body; any expression jq accepts |
 | `header <Name>` | Response header (case-insensitive) |
 | `status` | HTTP status code |
 
 - `NAME` matches `[A-Z_][A-Z0-9_]*`.
+- `@capture NAME?=source` writes only when `NAME` is unset or empty.
+- `$NAME` inside the jq expression is that variable, as a string.
 - `null`, no value or several values fail the request.
 - Strings are stored unquoted; numbers and booleans as text; objects and
   arrays as compact JSON.
-- Captures run only when every assertion passed, live only for the current run,
-  and are never written to disk. Later captures override earlier ones.
+- Captures run after the response, including when an assertion failed, so a
+  later cleanup request still has the id. They live only for the current run
+  and are never written to disk. A later capture overrides an earlier one
+  unless it uses `?=`.
+- A later request whose variable was never captured is skipped and not sent.
+  That outcome is not a failure. `@skip-if-set NAME` skips the request when
+  `NAME` already has a value.
+
+### `@always`
+
+`@always` runs the request even after `--bail` stopped the rest of the run.
+Use it for cleanup. If a variable it needs was never captured, it is skipped
+and not sent.
+
+### `@retry`
+
+```bash
+# @retry 5 every 2s
+```
+
+Repeats the request until its assertions pass. `5` is the maximum number of
+attempts, including the first, and the maximum is 20. `every` is the pause
+between attempts (`500ms`, `2s`, `1m`). An assertion failure or a timeout is
+retried; a file or DNS error is not. Only the last attempt is captured. A
+POST, PUT, PATCH or DELETE prints a warning, because repeating it may create
+or change something more than once.
 
 See [Assertions and chaining](https://sankh.dev/docs/assertions) for worked examples, including
 arrays and a multi-step flow.
@@ -193,9 +223,13 @@ earlier request in the same run captures counts as defined.
 ## Variables and quoting
 
 `$VAR`, `${VAR}` and `${VAR:-default}` expand at run time, inside double
-quotes or unquoted; inside single quotes `$` is literal. A value is inserted
-as is: it is never split on spaces, globbed or read again, so it cannot add
-flags or quotes. Other `${...}` forms are errors.
+quotes or unquoted; inside single quotes `$` is literal. A default may be
+text mixed with `$NAME` and `${NAME}` (`${ID:-$OTHER}`, `${ID:-prefix-$OTHER}`).
+Each default is expanded once and the inserted text is not read again, so a
+value cannot add flags or quotes. `$(...)`, backticks and quotes inside a
+default are errors. An empty value uses the default. `--check` reports a
+missing fallback only when the name is unset or empty and no earlier file
+captures it.
 
 In the form view and the parsed model, a literal dollar sign is written `\$`
 (for example, a `$` inside single quotes in the file).
@@ -203,5 +237,6 @@ In the form view and the parsed model, a literal dollar sign is written `\$`
 ## Later annotations
 
 `@expect header`, `@expect time`, `@expect body`, `@require`, `@secret`,
-`@retry`, `@skip`, `@delay` and `@depends` are proposed for v1.x. They are recognised and ignored with a
-warning by v1 binaries, so collections stay forward compatible.
+`@skip`, `@delay` and `@depends` are proposed for a later version. They are
+recognised and ignored with a warning, so a collection that already uses them
+still runs.

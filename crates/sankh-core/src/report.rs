@@ -11,6 +11,7 @@ pub struct Summary {
     pub failed: usize,
     pub errors: usize,
     pub cancelled: usize,
+    pub skipped: usize,
     pub duration_ms: f64,
 }
 
@@ -26,6 +27,7 @@ impl Summary {
                 Outcome::Failed => s.failed += 1,
                 Outcome::Error => s.errors += 1,
                 Outcome::Cancelled => s.cancelled += 1,
+                Outcome::Skipped => s.skipped += 1,
             }
             s.duration_ms += r.duration_ms;
         }
@@ -143,6 +145,13 @@ pub fn junit(collection: &str, results: &[RequestResult]) -> String {
                 )),
                 Outcome::Cancelled => {
                     out.push_str(">\n      <skipped message=\"cancelled\" />\n    </testcase>\n")
+                }
+                Outcome::Skipped => {
+                    let message = r.error.as_deref().unwrap_or("skipped");
+                    out.push_str(&format!(
+                        ">\n      <skipped message=\"{}\" />\n    </testcase>\n",
+                        xml_escape(message)
+                    ));
                 }
             }
         }
