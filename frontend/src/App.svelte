@@ -64,7 +64,7 @@
 	let stopping = $state(false);
 	let newIn = $state.raw<Ref | null>(null);
 	let adding = $state(false);
-	let importing = $state(false);
+	let importing = $state<'postman' | 'openapi' | null>(null);
 	let copying = $state(false);
 	let managingEnvs = $state<string | null>(null);
 	/** Collection whose Postman environment import is open; `back` reopens the environment manager. */
@@ -383,7 +383,7 @@
 	}
 
 	async function imported(col: CollectionInfo) {
-		importing = false;
+		importing = null;
 		info = await api.info();
 		await loadCollection(col);
 		selected = { cid: col.id, path: '' };
@@ -514,7 +514,8 @@
 			class="add-menu"
 			items={[
 				{ label: 'Open folder…', icon: 'folder', onselect: () => (adding = true) },
-				{ label: 'Import from Postman…', icon: 'upload', onselect: () => (importing = true) }
+				{ label: 'Import from Postman…', icon: 'upload', onselect: () => (importing = 'postman') },
+				{ label: 'Import from OpenAPI…', icon: 'upload', onselect: () => (importing = 'openapi') }
 			]}
 		/>
 	</header>
@@ -582,7 +583,8 @@
 					<div class="onboard">
 						<p>Try requests in Scratch, or bring in a collection:</p>
 						<button class="ghost" onclick={() => (adding = true)}><Icon name="folder" />Open a folder</button>
-						<button class="ghost" onclick={() => (importing = true)}><Icon name="upload" />Import from Postman</button>
+						<button class="ghost" onclick={() => (importing = 'postman')}><Icon name="upload" />Import from Postman</button>
+						<button class="ghost" onclick={() => (importing = 'openapi')}><Icon name="upload" />Import from OpenAPI</button>
 					</div>
 				{/if}
 				{#if info && !info.saved}
@@ -675,7 +677,12 @@
 {/if}
 
 {#if importing}
-	<ImportPostmanDialog saved={info?.saved ?? true} onimported={imported} onclose={() => (importing = false)} />
+	<ImportPostmanDialog
+		source={importing}
+		saved={info?.saved ?? true}
+		onimported={imported}
+		onclose={() => (importing = null)}
+	/>
 {/if}
 
 {#if managingEnvs !== null}

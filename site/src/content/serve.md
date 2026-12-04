@@ -13,8 +13,9 @@ session. Prefer a native window? The [desktop app](desktop.md) is the same UI.
 
 The UI has a file tree for each collection, form and raw (CodeMirror)
 editors, an environment picker per collection, live results for single
-requests and whole folders, and import from curl or from a Postman export
-(see [Import from Postman](import.md#from-the-app)). **Add collection > Open
+requests and whole folders, and import from curl, a Postman export, or an
+OpenAPI document. A Postman or OpenAPI import can be a file or an `http`/`https`
+URL, which the server downloads (see [Import](import.md#from-the-app)). **Add collection > Open
 folder…** in the header puts another collection next to the others; **Copy to
 collection…** in the editor's **⋯** menu copies a request between collections. The server, not the browser, executes the requests, so there are
 no CORS workarounds and the results match `sankh run` exactly.

@@ -1,12 +1,18 @@
-# Import from Postman
+# Import
+
+Sankh converts a Postman collection or an OpenAPI 3 document into a folder of
+curl files. To bring a single request into the UI instead, choose **+** (new
+request) on a collection or folder and paste its `curl` command.
+
+## Postman
 
 ```
-sankh import postman COLLECTION.json [--env ENV.json]... [-o DIR] [--force] [--json]
+sankh import postman COLLECTION.json|URL [--env ENV.json]... [-o DIR] [--force] [--json]
 ```
 
-Converts a Postman Collection v2.0 or v2.1 export into a Sankh folder. To
-bring a single request into the UI instead, choose **+** (new request) on a
-collection or folder and paste its `curl` command.
+Converts a Postman Collection v2.0 or v2.1 export into a Sankh folder. The
+collection argument can be a file or an `http`/`https` URL. Environment
+exports stay files.
 
 ```bash
 sankh import postman "My API.postman_collection.json" \
@@ -21,9 +27,14 @@ sankh run my-api --env dev
 The [web UI](serve.md) and the [desktop app](desktop.md) do the same
 conversion without a terminal:
 
-1. Choose **Add collection > Import from Postman…** in the header.
-2. Pick the exported collection and, optionally, one or more environment
-   exports.
+1. Choose **Add collection > Import from Postman…** or **Import from OpenAPI…**
+   in the header.
+2. Pick the exported collection, or type its URL and choose **Load**. Add
+   environment exports only for a Postman import. An OpenAPI import has no
+   environment files: servers in the spec become the environments. The URL is
+   downloaded by the Sankh server (a browser fetch is blocked by CORS on most
+   public specs). Only `http` and `https` are accepted, and a link-local
+   address such as the cloud metadata service is refused.
 3. Under **Where to create it**, choose the parent folder in **Save in**
    (**Browse...** in the web UI, **Choose...** in the desktop app) and the
    **Folder name**. It defaults to `~/sankh-collections/<collection-name>`
@@ -70,6 +81,45 @@ Test-script statements that convert include:
 Sankh does not run JavaScript. Anything else in a script is kept as comments in
 the request file and listed in the import report, so you can see what still
 needs a manual look.
+
+## OpenAPI
+
+```
+sankh import openapi SPEC.yaml|URL [-o DIR] [--force] [--json]
+```
+
+Reads an OpenAPI 3.0 or 3.1 document, JSON or YAML, from a file or an
+`http`/`https` URL. Swagger 2.0 is rejected;
+convert it to OpenAPI 3 first. One operation becomes one request. The import
+report lists anything that was dropped or approximated.
+
+```bash
+sankh import openapi openapi.yaml -o my-api
+sankh import openapi https://example.com/openapi.json -o my-api
+sankh run my-api --check
+```
+
+| OpenAPI | Sankh |
+| --- | --- |
+| `info.title` | Collection name |
+| Tags | Directories (an operation goes in its first tag) |
+| Operations | Numbered `.sh` files, one `curl` command each |
+| `servers` | `environments/*.env`, each with `BASE_URL` |
+| `{id}` path parameters | `${ID}` |
+| Security (bearer, basic, API key, OAuth2, OpenID) | `Authorization`, `-u`, a query parameter, or `-b` |
+| A success response | `@expect status`, the lowest 2xx code |
+| GET and HEAD | `@safe` |
+
+A server URL such as `https://{host}/v1` uses the variable's default. A
+variable with no default stays inside `BASE_URL` as `${HOST}`. Environment
+values are not expanded again, so set `BASE_URL` itself when that happens.
+
+Request bodies prefer `application/json`, then form bodies, then plain text.
+The body is the spec's example when it has one, otherwise a small sample
+generated from the schema. Optional parameters are included only when they
+have an example or a default. Local `#/` references are resolved. External
+files, webhooks, callbacks, and response bodies are not imported; the report
+says so.
 
 ## Secrets
 

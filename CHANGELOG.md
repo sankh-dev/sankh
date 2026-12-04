@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.5] - 2026-12-04
+
+### Added
+
+- **`sankh import openapi`** converts an OpenAPI 3.0 or 3.1 document (JSON or YAML) into a collection. Each operation becomes a request, tags become folders, and servers become environments. The web UI and desktop app import the same way from **Add collection > Import from OpenAPI…**.
+- **Import from a URL.** `sankh import postman` and `sankh import openapi` accept an `http` or `https` URL in place of a file. The import dialogs have the same **Load** field. The server downloads that one document (up to 32 MB) and refuses link-local addresses.
+
 ## [0.13.4] - 2026-12-01
 
 ### Added

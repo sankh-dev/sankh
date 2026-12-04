@@ -12,7 +12,8 @@ use sankh_core::Collection;
 use sankh_core::collection::CollectionError;
 use sankh_core::env::{self, Env, EnvEditError};
 use sankh_core::format::{self, RequestForm};
-use sankh_core::import::{self, ImportError};
+use sankh_core::http::HostPolicy;
+use sankh_core::import::{self, ImportError, ImportedCollection};
 use sankh_core::redact::{Redactor, is_secret_name};
 use sankh_core::report::Summary;
 use sankh_core::select::{self, Filters};
@@ -504,7 +505,11 @@ pub async fn import(Json(body): Json<ImportBody>) -> ApiResult {
 #[derive(Deserialize)]
 pub struct PostmanBody {
     /// Text of the exported collection.
-    collection: String,
+    #[serde(default)]
+    collection: Option<String>,
+    /// `http` or `https` URL of the exported collection. The server downloads it.
+    #[serde(default)]
+    url: Option<String>,
     /// Texts of exported Postman environments.
     #[serde(default)]
     envs: Vec<String>,
@@ -526,15 +531,87 @@ pub async fn import_postman(
     Json(body): Json<PostmanBody>,
 ) -> ApiResult {
     let envs: Vec<&str> = body.envs.iter().map(String::as_str).collect();
-    let imported =
-        import::postman::read(&body.collection, &envs).map_err(|e| bad(e.to_string()))?;
+    let collection =
+        take_document(body.collection, body.url, state.target_policy.as_deref()).await?;
+    let imported = import::postman::read(&collection, &envs).map_err(|e| bad(e.to_string()))?;
+    finish_import(
+        &state,
+        imported,
+        body.dir.as_deref(),
+        body.force,
+        body.write,
+    )
+}
+
+#[derive(Deserialize)]
+pub struct OpenApiBody {
+    /// Text of the OpenAPI document (JSON or YAML).
+    #[serde(default)]
+    spec: Option<String>,
+    /// `http` or `https` URL of the OpenAPI document. The server downloads it.
+    #[serde(default)]
+    url: Option<String>,
+    /// Output folder; defaults to a free `~/sankh-collections/<api-slug>` folder.
+    #[serde(default)]
+    dir: Option<String>,
+    #[serde(default)]
+    force: bool,
+    /// Write the files and add the folder; otherwise only preview.
+    #[serde(default)]
+    write: bool,
+}
+
+/// Converts an OpenAPI 3.0 or 3.1 document. Without `write` it returns the
+/// report and the files it would create; with `write` it writes them and adds
+/// the folder to the workspace.
+pub async fn import_openapi(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<OpenApiBody>,
+) -> ApiResult {
+    let spec = take_document(body.spec, body.url, state.target_policy.as_deref()).await?;
+    let imported = import::openapi::read(&spec).map_err(|e| bad(e.to_string()))?;
+    finish_import(
+        &state,
+        imported,
+        body.dir.as_deref(),
+        body.force,
+        body.write,
+    )
+}
+
+/// Exactly one of the uploaded text or a URL. A URL is downloaded here, so the
+/// browser does not have to (public specs rarely send CORS headers).
+async fn take_document(
+    text: Option<String>,
+    url: Option<String>,
+    policy: Option<&HostPolicy>,
+) -> Result<String, ApiError> {
+    let text = text.filter(|s| !s.trim().is_empty());
+    let url = url.filter(|s| !s.trim().is_empty());
+    match (text, url) {
+        (Some(_), Some(_)) => Err(bad("provide a file or a URL, not both")),
+        (None, None) => Err(bad("provide a file or a URL")),
+        (Some(text), None) => Ok(text),
+        (None, Some(url)) => import::fetch::fetch_text(url.trim(), policy)
+            .await
+            .map_err(|e| bad(e.to_string())),
+    }
+}
+
+fn finish_import(
+    state: &AppState,
+    imported: ImportedCollection,
+    dir: Option<&str>,
+    force: bool,
+    write: bool,
+) -> ApiResult {
     let mut rendered = import::render(&imported);
-    let dir = match body.dir.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+    let dir = match dir.map(str::trim).filter(|d| !d.is_empty()) {
         Some(d) => expand_home(d),
         None => default_import_dir(&import::slug(&imported.name)),
     };
     let nonempty = dir_nonempty(&dir);
-    if !body.write {
+    if !write {
         let files: Vec<&str> = rendered.files.iter().map(|(p, _)| p.as_str()).collect();
         return Ok(Json(json!({
             "dir": dir.display().to_string(),
@@ -544,7 +621,7 @@ pub async fn import_postman(
         })));
     }
 
-    if nonempty && !body.force {
+    if nonempty && !force {
         return Err(ApiError(
             StatusCode::CONFLICT,
             format!(
@@ -554,8 +631,8 @@ pub async fn import_postman(
             None,
         ));
     }
-    check_import_target(&state, &dir)?;
-    import::write(&mut rendered, &dir, body.force).map_err(|e| match e {
+    check_import_target(state, &dir)?;
+    import::write(&mut rendered, &dir, force).map_err(|e| match e {
         ImportError::NotEmpty(_) => ApiError(StatusCode::CONFLICT, e.to_string(), None),
         ImportError::Invalid(m) => bad(m),
         ImportError::Io(e) => e.into(),

@@ -197,6 +197,10 @@ pub fn app(state: Arc<AppState>) -> Router {
             "/import/postman",
             post(api::import_postman).layer(DefaultBodyLimit::max(IMPORT_BODY_LIMIT)),
         )
+        .route(
+            "/import/openapi",
+            post(api::import_openapi).layer(DefaultBodyLimit::max(IMPORT_BODY_LIMIT)),
+        )
         .route("/runs/{id}/events", get(api::run_events))
         .route("/runs/{id}/cancel", post(api::cancel_run))
         .route("/events", get(api::change_events))

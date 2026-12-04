@@ -1,0 +1,83 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "Messy" },
+  "webhooks": {
+    "newPet": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": { "schema": { "type": "object" } }
+          }
+        },
+        "responses": { "200": { "description": "ok" } }
+      }
+    }
+  },
+  "paths": {
+    "/echo": {
+      "post": {
+        "operationId": "echo",
+        "parameters": [{ "$ref": "#/components/parameters/Session" }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["a"],
+                    "properties": { "a": { "type": "string" } }
+                  },
+                  {
+                    "type": "object",
+                    "properties": { "b": { "type": "integer" } }
+                  }
+                ]
+              }
+            },
+            "application/xml": {
+              "schema": { "type": "string", "xml": {} }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "empty",
+            "links": { "next": { "operationId": "echo" } }
+          }
+        },
+        "callbacks": { "done": { "$ref": "./hooks.yaml" } },
+        "security": [{ "cookieKey": [] }, { "oauth": ["read"] }]
+      }
+    },
+    "/ext": {
+      "get": {
+        "operationId": "external",
+        "parameters": [{ "$ref": "./params.yaml#/limit" }],
+        "responses": { "default": { "description": "whatever the server says" } }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "Session": {
+        "name": "session",
+        "in": "cookie",
+        "required": true,
+        "schema": { "type": "string" }
+      }
+    },
+    "securitySchemes": {
+      "cookieKey": { "type": "apiKey", "in": "cookie", "name": "session_key" },
+      "oauth": {
+        "type": "oauth2",
+        "flows": {
+          "implicit": {
+            "authorizationUrl": "https://example.test/auth",
+            "scopes": { "read": "read" }
+          }
+        }
+      }
+    }
+  }
+}

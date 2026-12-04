@@ -59,7 +59,10 @@ export interface ImportReport {
 }
 
 export interface PostmanImportRequest {
-	collection: string;
+	/** Text of the export. Omit when `url` is set. */
+	collection?: string;
+	/** `http` or `https` URL of the export. The server downloads it. */
+	url?: string;
 	envs: string[];
 	dir?: string;
 	force?: boolean;
@@ -78,6 +81,16 @@ export interface PostmanImported {
 	dir: string;
 	collection: CollectionInfo;
 	report: ImportReport;
+}
+
+export interface OpenApiImportRequest {
+	/** Text of the document. Omit when `url` is set. */
+	spec?: string;
+	/** `http` or `https` URL of the document. The server downloads it. */
+	url?: string;
+	dir?: string;
+	force?: boolean;
+	write?: boolean;
 }
 
 export interface Header {

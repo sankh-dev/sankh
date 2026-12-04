@@ -42,7 +42,7 @@ sh pets/02-create.sh
 
 ```bash
 curl -fsSL https://sankh.dev/install.sh | sh                 # latest
-curl -fsSL https://sankh.dev/install.sh | SANKH_VERSION=0.13.4 sh
+curl -fsSL https://sankh.dev/install.sh | SANKH_VERSION=0.13.5 sh
 ```
 
 Or build from source (needs Rust and Node 22):
@@ -142,7 +142,7 @@ one or more paths, it opens just those folders for this session.
 
 The UI has a file tree, form and raw (CodeMirror) editors, an environment
 picker, live results for single requests and whole folders, and import from
-curl or a Postman export (**Add collection > Import from Postman…** in the header). Values captured in the UI (e.g. a login token) are kept per environment
+curl, a Postman export, or an OpenAPI document (**Add collection > Import from Postman…** or **Import from OpenAPI…** in the header). Values captured in the UI (e.g. a login token) are kept per environment
 for the session, so you can run requests one at a time; **Clear captures** in
 a collection's **⋯** menu forgets them. **Manage environments…** in the same
 menu edits `environments/*.env` and `.env.local` (create, rename, delete, set default).
@@ -192,11 +192,12 @@ sankh workspace remove ID|PATH       # unlink (alias: unlink); files stay on dis
 ## `sankh import`
 
 ```
-sankh import postman COLLECTION.json [--env ENV.json]... [-o DIR] [--force] [--json]
+sankh import postman COLLECTION.json|URL [--env ENV.json]... [-o DIR] [--force] [--json]
+sankh import openapi SPEC.yaml|URL [-o DIR] [--force] [--json]
 ```
 
-Converts a Postman Collection v2.0/v2.1 export into a Sankh folder: folders
-become directories, requests become numbered `.sh` files, and collection and
+`sankh import postman` converts a Postman Collection v2.0/v2.1 export into a
+Sankh folder: folders become directories, requests become numbered `.sh` files, and collection and
 environment variables become `environments/*.env` (`{{baseUrl}}` becomes
 `${BASE_URL}`). Auth becomes explicit headers or `-u`. Secret values and
 literal credentials are never written to disk; they are listed in
@@ -211,9 +212,13 @@ is kept as comments in the file and listed in the import report, because
 Sankh does not run JavaScript. Import never writes into a non-empty folder
 without `--force`.
 
-The web UI and desktop app can do the same from **Add collection > Import from Postman…**: pick
-the export, review the import report, choose a destination, and the new
-collection is added to the workspace.
+`sankh import openapi` does the same for an OpenAPI 3.0 or 3.1 document (JSON
+or YAML). Each operation becomes a request, tags become folders, and `servers`
+become environments with `BASE_URL`. Swagger 2.0 is not read.
+
+The web UI and desktop app can do the same from **Add collection > Import from Postman…**
+or **Import from OpenAPI…**: pick the file or load an `http`/`https` URL, review the import report, choose a
+destination, and the new collection is added to the workspace. The server downloads the URL. Link-local addresses are refused.
 
 ## AI agents and MCP
 

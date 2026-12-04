@@ -251,17 +251,18 @@
 				</p>
 			</article>
 			<article class="card">
-				<h3>Import from Postman</h3>
+				<h3>Import</h3>
 				<p>
-					<code>sankh import postman</code> turns a collection and its environments into
-					<code>.sh</code> files. Common test scripts become assertions; secrets never reach disk.
+					<code>sankh import postman</code> and <code>sankh import openapi</code> turn a collection or an
+					OpenAPI 3 document into <code>.sh</code> files, from a file or an <code>https</code> URL.
+					Secrets never reach disk.
 				</p>
 			</article>
 		</div>
 		<p class="more">
 			<a href={resolve('/docs/[slug]', { slug: 'workspaces' })}>Workspaces and Scratch</a>
 			<span class="dim">·</span>
-			<a href={resolve('/docs/[slug]', { slug: 'import' })}>Importing from Postman</a>
+			<a href={resolve('/docs/[slug]', { slug: 'import' })}>Importing a collection</a>
 		</p>
 	</div>
 </section>

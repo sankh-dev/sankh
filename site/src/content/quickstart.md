@@ -32,9 +32,10 @@ sankh serve my-api             # web UI on http://localhost:4747
 sankh workspace add my-api     # or keep it, so plain `sankh serve` opens it
 ```
 
-Already have a Postman collection? Convert it with
-`sankh import postman collection.json -o my-api` (see
-[Import from Postman](import.md)).
+Already have a Postman collection or an OpenAPI document? Convert it from a
+file or a URL with `sankh import postman collection.json -o my-api` or
+`sankh import openapi https://example.com/openapi.json -o my-api` (see
+[Import](import.md)).
 
 A collection is a plain folder of `.sh` files, each holding one `curl` command:
 
@@ -88,6 +89,6 @@ such as a pipe, is an error that points at the line and column.
 - [Web UI](serve.md): editing and running requests in the browser.
 - [Desktop app](desktop.md): the same UI in a native window.
 - [Workspaces](workspaces.md): several collections side by side, and Scratch.
-- [Import from Postman](import.md): convert an existing collection.
+- [Import](import.md): convert a Postman collection or an OpenAPI document from a file or a URL.
 - [curl flags](curl-flags.md): which curl options Sankh understands.
 - [Secrets and safety](secrets-safety.md): what a request file can do and what Sankh hides.

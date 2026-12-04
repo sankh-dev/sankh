@@ -6,6 +6,7 @@ import type {
 	EnvVars,
 	FileListing,
 	Info,
+	OpenApiImportRequest,
 	PostmanImported,
 	PostmanImportRequest,
 	PostmanPreview,
@@ -102,6 +103,10 @@ export const api = {
 		call<PostmanPreview>('POST', '/import/postman', { ...body, write: false }),
 	importPostman: (body: PostmanImportRequest) =>
 		call<PostmanImported>('POST', '/import/postman', { ...body, write: true }),
+	previewOpenApi: (body: OpenApiImportRequest) =>
+		call<PostmanPreview>('POST', '/import/openapi', { ...body, write: false }),
+	importOpenApi: (body: OpenApiImportRequest) =>
+		call<PostmanImported>('POST', '/import/openapi', { ...body, write: true }),
 
 	tree: (cid: string) => call<TreeNode>('GET', `${c(cid)}/tree`),
 	getRequest: (cid: string, path: string) => call<RequestDoc>('GET', `${c(cid)}/request/${enc(path)}`),

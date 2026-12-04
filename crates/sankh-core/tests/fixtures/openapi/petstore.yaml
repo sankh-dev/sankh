@@ -1,0 +1,95 @@
+openapi: 3.0.3
+info:
+  title: Swagger Petstore
+  version: 1.0.0
+servers:
+  - url: https://{host}/v1
+    description: Production
+    variables:
+      host:
+        default: petstore.swagger.io
+        enum:
+          - petstore.swagger.io
+          - petstore.example.com
+  - url: http://localhost:4010/v1
+    description: Local
+tags:
+  - name: pet
+  - name: store
+paths:
+  /pets:
+    get:
+      tags: [pet, store]
+      operationId: listPets
+      summary: List pets
+      description: Returns the pets you can see.
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+        - name: status
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [available, pending]
+            example: available
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Pet"
+    post:
+      tags: [pet]
+      operationId: createPet
+      summary: Create a pet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Pet"
+      responses:
+        "201":
+          description: created
+        "400":
+          description: bad
+  /pets/{petId}:
+    get:
+      tags: [pet]
+      operationId: getPet
+      summary: Find a pet
+      parameters:
+        - name: petId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ok
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    Pet:
+      type: object
+      required: [name]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+          example: Rex
+        tag:
+          type: string

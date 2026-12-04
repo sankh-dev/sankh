@@ -1,14 +1,16 @@
 <script lang="ts">
 	import { ApiError, api } from './api';
-	import type { CollectionInfo, DirListing, PostmanPreview } from './types';
+	import type { CollectionInfo, DirListing, OpenApiImportRequest, PostmanImportRequest, PostmanPreview } from './types';
 
 	interface Props {
 		saved: boolean;
+		source: 'postman' | 'openapi';
 		onimported: (collection: CollectionInfo) => Promise<void>;
 		onclose: () => void;
 	}
 
-	let { saved, onimported, onclose }: Props = $props();
+	let { saved, source, onimported, onclose }: Props = $props();
+	let openapi = $derived(source === 'openapi');
 
 	interface NativeDialog {
 		open(options: { directory: boolean; title?: string; defaultPath?: string }): Promise<string | string[] | null>;
@@ -19,6 +21,9 @@
 
 	let collectionText = $state<string | null>(null);
 	let collectionFile = $state('');
+	/** Set when the document was loaded from a URL instead of a file. */
+	let remoteUrl = $state<string | null>(null);
+	let sourceUrl = $state('');
 	let envTexts = $state.raw<string[]>([]);
 	let envFiles = $state.raw<string[]>([]);
 	let preview = $state.raw<PostmanPreview | null>(null);
@@ -29,6 +34,7 @@
 	let conflict = $state(false);
 	let error = $state<string | null>(null);
 	let busy = $state(false);
+	let loading = $state(false);
 
 	let warningsByPath = $derived.by(() => {
 		const groups: Record<string, string[]> = {};
@@ -53,16 +59,26 @@
 		return base.endsWith(sep) ? base + child : base + sep + child;
 	}
 
+	function openApiBody(useDir: string): OpenApiImportRequest {
+		const dir = useDir || undefined;
+		return remoteUrl ? { url: remoteUrl, dir } : { spec: collectionText ?? '', dir };
+	}
+
+	function postmanBody(useDir: string): PostmanImportRequest {
+		const dir = useDir || undefined;
+		return remoteUrl
+			? { url: remoteUrl, envs: envTexts, dir }
+			: { collection: collectionText ?? '', envs: envTexts, dir };
+	}
+
 	/** Without a destination the server picks a default, which is only wanted for a newly picked file. */
 	async function refresh(useDir = dir) {
-		if (collectionText === null || (!useDir && preview)) return;
+		if ((collectionText === null && !remoteUrl) || (!useDir && preview)) return;
 		error = null;
 		try {
-			preview = await api.previewPostman({
-				collection: collectionText,
-				envs: envTexts,
-				dir: useDir || undefined
-			});
+			preview = openapi
+				? await api.previewOpenApi(openApiBody(useDir))
+				: await api.previewPostman(postmanBody(useDir));
 			[parent, name] = split(preview.dir);
 			conflict = false;
 			force = false;
@@ -75,10 +91,28 @@
 	async function pickCollection(event: Event) {
 		const file = (event.currentTarget as HTMLInputElement).files?.[0];
 		if (!file) return;
+		remoteUrl = null;
+		sourceUrl = '';
 		collectionFile = file.name;
 		collectionText = await file.text();
 		preview = null;
 		await refresh('');
+	}
+
+	async function loadUrl() {
+		const url = sourceUrl.trim();
+		if (!url) return;
+		remoteUrl = url;
+		collectionText = null;
+		collectionFile = '';
+		preview = null;
+		error = null;
+		loading = true;
+		try {
+			await refresh('');
+		} finally {
+			loading = false;
+		}
 	}
 
 	/** Lists `to`, or its nearest existing ancestor (the default parent may not exist yet). */
@@ -130,16 +164,13 @@
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
-		if (collectionText === null || !dir) return;
+		if ((collectionText === null && !remoteUrl) || !dir) return;
 		error = null;
 		busy = true;
 		try {
-			const done = await api.importPostman({
-				collection: collectionText,
-				envs: envTexts,
-				dir,
-				force
-			});
+			const done = openapi
+				? await api.importOpenApi({ ...openApiBody(dir), force })
+				: await api.importPostman({ ...postmanBody(dir), force });
 			await onimported(done.collection);
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 409 && e.message.includes('not empty')) conflict = true;
@@ -153,24 +184,56 @@
 <svelte:window onkeydown={(e) => e.key === 'Escape' && onclose()} />
 
 <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onclose()}>
-	<form class="dialog" onsubmit={submit} aria-label="Import from Postman">
-		<h3>Import from Postman</h3>
+	<form class="dialog" onsubmit={submit} aria-label={openapi ? 'Import from OpenAPI' : 'Import from Postman'}>
+		<h3>{openapi ? 'Import from OpenAPI' : 'Import from Postman'}</h3>
 		<p class="muted">
-			Converts a Postman Collection v2.0 / v2.1 export into a new collection folder. Nothing is written until you
-			choose <strong>Import</strong>.
+			{#if openapi}
+				Converts an OpenAPI 3.0 or 3.1 document (JSON or YAML) into a new collection folder. Pick a file or load
+				a URL. Nothing is written until you choose <strong>Import</strong>.
+			{:else}
+				Converts a Postman Collection v2.0 / v2.1 export into a new collection folder. Pick a file or load a
+				URL. Nothing is written until you choose <strong>Import</strong>.
+			{/if}
 			{#if !saved}This server was started with folder arguments, so the new folder is added for this session only.{/if}
 		</p>
 
 		<label class="field">
-			<span>Collection export</span>
-			<input type="file" accept=".json,application/json" onchange={pickCollection} />
+			<span>{openapi ? 'OpenAPI document' : 'Collection export'}</span>
+			<input
+				type="file"
+				accept={openapi ? '.json,.yaml,.yml,application/json,application/yaml,text/yaml' : '.json,application/json'}
+				onchange={pickCollection}
+			/>
 			{#if collectionFile}<span class="muted mono">{collectionFile}</span>{/if}
 		</label>
 		<label class="field">
-			<span>Environments (optional)</span>
-			<input type="file" accept=".json,application/json" multiple onchange={pickEnvs} />
-			{#if envFiles.length}<span class="muted mono">{envFiles.join(', ')}</span>{/if}
+			<span>Or a URL</span>
+			<div class="row">
+				<input
+					type="text"
+					bind:value={sourceUrl}
+					placeholder={openapi ? 'https://example.com/openapi.yaml' : 'https://example.com/collection.json'}
+					aria-label={openapi ? 'OpenAPI document URL' : 'Collection URL'}
+					onkeydown={(e) => {
+						if (e.key === 'Enter') {
+							e.preventDefault();
+							loadUrl();
+						}
+					}}
+				/>
+				<button type="button" onclick={loadUrl} disabled={busy || loading || !sourceUrl.trim()}>
+					{loading ? 'Loading...' : 'Load'}
+				</button>
+			</div>
+			{#if remoteUrl}<span class="muted mono">{remoteUrl}</span>{/if}
 		</label>
+		{#if !openapi}
+			<label class="field">
+				<span>Environments (optional)</span>
+				<input type="file" accept=".json,application/json" multiple onchange={pickEnvs} />
+				{#if envFiles.length}<span class="muted mono">{envFiles.join(', ')}</span>{/if}
+			</label>
+		{/if}
 
 		{#if preview}
 			{@const r = preview.report}
@@ -187,12 +250,12 @@
 							aria-label="Parent folder"
 						/>
 						{#if nativeDialog}
-							<button type="button" onclick={choose} disabled={busy}>Choose...</button>
+							<button type="button" onclick={choose} disabled={busy || loading}>Choose...</button>
 						{:else}
 							<button
 								type="button"
 								onclick={() => (listing ? (listing = null) : browse(parent))}
-								disabled={busy}
+								disabled={busy || loading}
 								aria-expanded={listing !== null}
 							>
 								{listing ? 'Done' : 'Browse...'}
@@ -277,7 +340,7 @@
 			<button
 				type="submit"
 				class="primary"
-				disabled={busy || !preview || !dir || (showOverwrite && !force)}
+				disabled={busy || loading || !preview || !dir || (showOverwrite && !force)}
 			>
 				{busy ? 'Importing...' : name.trim() ? `Import to ${name.trim()}/` : 'Import'}
 			</button>

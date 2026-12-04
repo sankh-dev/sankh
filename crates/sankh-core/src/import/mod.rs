@@ -6,6 +6,8 @@
 //! converted exactly.
 
 pub mod env_merge;
+pub mod fetch;
+pub mod openapi;
 pub mod postman;
 mod postman_script;
 pub mod writer;

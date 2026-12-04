@@ -1,12 +1,14 @@
 # Sankh
 
-> Version: 0.13.4. Run `sankh --version` before following this file. A binary
+> Version: 0.13.5. Run `sankh --version` before following this file. A binary
 > older than 0.13.0 does not have `${NAME:-$OTHER}`, `@capture NAME?=`,
 > `@skip-if-set`, `@always`, `@retry`, `read_only`, or `unmask`. A binary
 > older than 0.13.3 has no `@safe` or `safe_tags`, and a read-only refusal
 > there is an error rather than a skip. A binary older than 0.13.4 has no
 > `@expect` skip for a missed capture, `in`, `@retry until`, several paths
 > on `sankh run`, `--timeout-as-failure`, or `folders` in the JSON report.
+> A binary older than 0.13.5 has no `sankh import openapi`, and neither
+> `sankh import postman` nor `sankh import openapi` accepts a URL.
 > 0.9.1 also
 > lacks `sankh run --check`, `max_body`, and the rule that an undefined
 > variable is an error and is not sent.
@@ -133,6 +135,8 @@ sankh run PATH --check --env dev                        # validate files, send n
 sankh run PATH --env dev --report json --report-file -  # JSON report on stdout, human output on stderr
 sankh run PATH --tag smoke --folder users --bail        # --tag is OR, --folder is OR, both together are AND
 sankh run PATH --env prd --allow-writes                 # send every selected request, including writes
+sankh import openapi SPEC.yaml|https://example.com/openapi.json -o DIR --json
+sankh import postman COLLECTION.json|https://example.com/collection.json -o DIR --json
 ```
 
 Exit codes for `sankh run`: 0 all passed or skipped; 1 an `@expect` or `@capture`

@@ -746,6 +746,13 @@ async fn scratch_is_built_in_and_cannot_be_unlinked() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
+fn openapi_fixture(name: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../sankh-core/tests/fixtures/openapi")
+        .join(name);
+    std::fs::read_to_string(path).unwrap()
+}
+
 fn postman_fixture(name: &str) -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../sankh-core/tests/fixtures/postman")
@@ -810,6 +817,104 @@ async fn imports_postman_with_preview_then_write() {
     let (status, err) = call(&s, "POST", "/api/import/postman", &[], Some(write)).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(err["error"].as_str().unwrap().contains("not empty"));
+}
+
+#[tokio::test]
+async fn imports_openapi_with_preview_then_write() {
+    let existing = folder(&[("a.sh", "curl x\n")]);
+    let (s, _) = state(&existing, None);
+    let out = tempfile::tempdir().unwrap();
+    let dir = out.path().join("petstore");
+    let body = json!({
+        "spec": openapi_fixture("petstore.yaml"),
+        "dir": dir.display().to_string(),
+    });
+
+    let (status, preview) = call(&s, "POST", "/api/import/openapi", &[], Some(body.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["nonempty"], false);
+    assert_eq!(preview["report"]["requests"], 3);
+    assert!(
+        preview["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f == "sankh.toml")
+    );
+    assert!(!dir.exists(), "preview must not write");
+
+    let mut write = body.clone();
+    write["write"] = json!(true);
+    let (status, done) = call(&s, "POST", "/api/import/openapi", &[], Some(write.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert!(dir.join("sankh.toml").is_file());
+    assert!(dir.join("environments/production.env").is_file());
+    let cid = done["collection"]["id"].as_str().unwrap();
+    let (status, _) = call(&s, "GET", &format!("/api/c/{cid}/tree"), &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, err) = call(&s, "POST", "/api/import/openapi", &[], Some(write)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(err["error"].as_str().unwrap().contains("not empty"));
+
+    let (status, err) = call(
+        &s,
+        "POST",
+        "/api/import/openapi",
+        &[],
+        Some(json!({ "spec": "swagger: \"2.0\"\ninfo:\n  title: Old\n" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(err["error"].as_str().unwrap().contains("Swagger 2.0"));
+}
+
+#[tokio::test]
+async fn imports_openapi_from_a_url_and_rejects_a_link_local_one() {
+    let existing = folder(&[("a.sh", "curl x\n")]);
+    let (s, _) = state(&existing, None);
+    let server = httpmock::MockServer::start();
+    server.mock(|when, then| {
+        when.method("GET").path("/openapi.yaml");
+        then.status(200).body(openapi_fixture("petstore.yaml"));
+    });
+
+    let (status, preview) = call(
+        &s,
+        "POST",
+        "/api/import/openapi",
+        &[],
+        Some(json!({ "url": server.url("/openapi.yaml") })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["report"]["requests"], 3);
+    assert!(
+        !std::path::Path::new(preview["dir"].as_str().unwrap()).exists(),
+        "preview must not write"
+    );
+
+    let (status, err) = call(
+        &s,
+        "POST",
+        "/api/import/openapi",
+        &[],
+        Some(json!({ "url": "http://169.254.169.254/latest" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(err["error"].as_str().unwrap().contains("link-local"));
+
+    let (status, err) = call(
+        &s,
+        "POST",
+        "/api/import/openapi",
+        &[],
+        Some(json!({ "spec": "openapi: 3.0.3", "url": server.url("/openapi.yaml") })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(err["error"].as_str().unwrap().contains("not both"));
 }
 
 #[tokio::test]

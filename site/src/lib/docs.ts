@@ -52,8 +52,8 @@ export const docPages: DocPage[] = [
 	},
 	{
 		slug: 'import',
-		title: 'Import from Postman',
-		description: 'Convert a Postman collection and its environments into a Sankh folder.'
+		title: 'Import',
+		description: 'Convert a Postman collection or an OpenAPI 3 document, from a file or a URL, into a Sankh folder.'
 	},
 	{
 		slug: 'secrets-safety',

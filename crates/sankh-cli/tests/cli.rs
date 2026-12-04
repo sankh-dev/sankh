@@ -291,6 +291,12 @@ fn postman_fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+fn openapi_fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../sankh-core/tests/fixtures/openapi")
+        .join(name)
+}
+
 #[test]
 fn imported_postman_petstore_runs() {
     let base = petstore::spawn();
@@ -326,6 +332,55 @@ fn imported_postman_petstore_runs() {
         .assert()
         .code(2)
         .stderr(predicate::str::contains("--force"));
+}
+
+#[test]
+fn imported_openapi_petstore_checks() {
+    let cfg = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let col = dir.path().join("petstore");
+    sankh(cfg.path())
+        .args(["import", "openapi"])
+        .arg(openapi_fixture("petstore.yaml"))
+        .arg("-o")
+        .arg(&col)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("3 request(s) in 1 folder(s)"))
+        .stdout(predicate::str::contains("TOKEN"));
+
+    sankh(cfg.path())
+        .args(["run", "--check", "--env", "production"])
+        .arg(&col)
+        .env_remove("BASE_URL")
+        .env_remove("STATUS")
+        .env_remove("PET_ID")
+        .env_remove("TOKEN")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("3 requests checked, no errors"));
+}
+
+#[test]
+fn imports_openapi_from_a_url() {
+    let server = httpmock::MockServer::start();
+    let spec = std::fs::read_to_string(openapi_fixture("petstore.yaml")).unwrap();
+    server.mock(|when, then| {
+        when.method("GET").path("/openapi.yaml");
+        then.status(200)
+            .header("content-type", "application/yaml")
+            .body(spec);
+    });
+    let cfg = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let col = dir.path().join("petstore");
+    sankh(cfg.path())
+        .args(["import", "openapi", "-o"])
+        .arg(&col)
+        .arg(server.url("/openapi.yaml"))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("3 request(s) in 1 folder(s)"));
 }
 
 #[test]

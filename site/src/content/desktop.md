@@ -60,9 +60,11 @@ Put request variables in the collection's `.env.local` instead.
 
 ## What is different from `sankh serve`
 
-- **Folder picker.** **Open folder…** and **Import from Postman…** (for the
-  destination of the new collection) have a **Choose...** button that opens
-  the native folder dialog. See [Import from Postman](import.md#from-the-app).
+- **Folder picker.** **Open folder…**, **Import from Postman…**, and **Import
+  from OpenAPI…** (for the destination of the new collection) have a
+  **Choose...** button that opens the native folder dialog. Those import
+  dialogs also load a document from an `http` or `https` URL. See
+  [Import](import.md#from-the-app).
 - **One window.** Launching the app again focuses the window that is already
   open.
 - **No fixed port.** The app has no `--port`, `--listen` or `--token`
