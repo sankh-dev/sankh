@@ -337,9 +337,15 @@
 
 	.hero-grid {
 		display: grid;
-		grid-template-columns: 1.05fr 1fr;
+		grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
 		gap: 48px;
 		align-items: center;
+	}
+
+	/* A nowrap install command must scroll inside its box, not widen this grid
+	   until the sample file is squeezed off the page. */
+	.hero-grid > * {
+		min-width: 0;
 	}
 
 	.hero-logo {
@@ -589,10 +595,6 @@
 		.split,
 		.cards {
 			grid-template-columns: minmax(0, 1fr);
-		}
-
-		.hero-grid > * {
-			min-width: 0;
 		}
 
 		.hero {
