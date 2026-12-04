@@ -55,7 +55,7 @@ fn parse_document(text: &str) -> Result<Value, ImportError> {
         serde_json::from_str(text)
             .map_err(|e| ImportError::Invalid(format!("not valid JSON: {e}")))?
     } else {
-        serde_yml::from_str(text)
+        serde_norway::from_str(text)
             .map_err(|e| ImportError::Invalid(format!("not valid YAML: {e}")))?
     };
     if !value.is_object() {
